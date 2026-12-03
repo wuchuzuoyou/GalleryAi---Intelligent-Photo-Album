@@ -1,0 +1,9 @@
+=== 30-Cycle Open/Exit Stress Test ===
+Baseline(after warm+release): native=41271KB rss=462724KB
+Cycle 5: native=41839KB(delta=568KB) rss=437408KB(delta=-25316KB)
+Cycle 10: native=42138KB(delta=867KB) rss=474180KB(delta=11456KB)
+Cycle 15: native=42494KB(delta=1223KB) rss=469440KB(delta=6716KB)
+Cycle 20: native=44303KB(delta=3032KB) rss=478700KB(delta=15976KB)
+Cycle 25: native=39539KB(delta=-1732KB) rss=469216KB(delta=6492KB)
+Cycle 30: native=43347KB(delta=2076KB) rss=471304KB(delta=8580KB)
+Final delta after 30 cycles: nativeDelta=-996KB rssDelta=6524KB

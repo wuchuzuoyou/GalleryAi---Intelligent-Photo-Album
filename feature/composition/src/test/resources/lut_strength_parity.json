@@ -1,0 +1,532 @@
+{
+ "formula": "aggr=max(|c|/0.15,|s|/0.35,|w|/0.10,|g|/0.10,skinDe/10,|l|/0.18,|r|/0.25); max=clip(0.9/(0.5+aggr),0.5,1.0); default=min(max,0.7)",
+ "cases": [
+  {
+   "id": "all_zero",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.0,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "contrast_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.03,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "contrast_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.12,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "contrast_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.3,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "sat_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.07,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "sat_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.28,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "sat_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.7,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "warmth_aggr020",
+   "in": {
+    "warmthShift": 0.02,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "warmth_aggr080",
+   "in": {
+    "warmthShift": 0.08,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "warmth_aggr200",
+   "in": {
+    "warmthShift": 0.2,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "green_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.02,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "green_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.08,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "green_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.2,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "skin_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 2.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "skin_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 8.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "skin_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 20.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "lift_p_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.036,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "lift_p_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.144,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "lift_p_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.36,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "lift_n_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": -0.036,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "lift_n_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": -0.144,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "lift_n_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": -0.36,
+    "rollHighlight": 0.0
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "roll_p_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.05
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "roll_p_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.2
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "roll_p_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": 0.5
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "roll_n_aggr020",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": -0.05
+   },
+   "expected": {
+    "aggressiveness": 0.2,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "roll_n_aggr080",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": -0.2
+   },
+   "expected": {
+    "aggressiveness": 0.8,
+    "maxStrength": 0.69230769,
+    "defaultStrength": 0.69230769
+   }
+  },
+  {
+   "id": "roll_n_aggr200",
+   "in": {
+    "warmthShift": 0.0,
+    "castGreen": 0.0,
+    "saturationGain": 0.0,
+    "contrastGain": 0.0,
+    "skinDe": 0.0,
+    "liftShadow": 0.0,
+    "rollHighlight": -0.5
+   },
+   "expected": {
+    "aggressiveness": 2.0,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  },
+  {
+   "id": "mixed_mild",
+   "in": {
+    "warmthShift": 0.021,
+    "castGreen": -0.004,
+    "saturationGain": 0.082,
+    "contrastGain": 0.031,
+    "skinDe": 1.7,
+    "liftShadow": 0.012,
+    "rollHighlight": -0.03
+   },
+   "expected": {
+    "aggressiveness": 0.23428571,
+    "maxStrength": 1.0,
+    "defaultStrength": 0.7
+   }
+  },
+  {
+   "id": "mixed_aggr",
+   "in": {
+    "warmthShift": 0.063,
+    "castGreen": 0.041,
+    "saturationGain": 0.26,
+    "contrastGain": 0.14,
+    "skinDe": 6.2,
+    "liftShadow": 0.077,
+    "rollHighlight": -0.091
+   },
+   "expected": {
+    "aggressiveness": 0.93333333,
+    "maxStrength": 0.62790698,
+    "defaultStrength": 0.62790698
+   }
+  },
+  {
+   "id": "mixed_extreme",
+   "in": {
+    "warmthShift": -0.09,
+    "castGreen": -0.06,
+    "saturationGain": -0.31,
+    "contrastGain": 0.22,
+    "skinDe": 11.0,
+    "liftShadow": -0.17,
+    "rollHighlight": 0.24
+   },
+   "expected": {
+    "aggressiveness": 1.46666667,
+    "maxStrength": 0.5,
+    "defaultStrength": 0.5
+   }
+  }
+ ]
+}

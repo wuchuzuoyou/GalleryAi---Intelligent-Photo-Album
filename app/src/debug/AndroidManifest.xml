@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅 debug 变体存在的清单:设备自动化/性能采集用的临时入口。
+  放在 debug 源集里,release 包既没有该类也不会有这条声明(零攻击面)。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- 构图引擎探针:adb 广播直接触发一次分析,免去点按 UI。
+             注意 HyperOS 的 Greezer 会拦截投递给 cached 进程的广播
+             (报 "Greezer Denial ... need cached broadcast"),因此必须在
+             屏幕已唤醒、应用处于前台时使用;锁屏下即便投递成功,
+             分析也会在受限状态下 ANR,数据不可用。 -->
+        <receiver
+            android:name=".debug.ComposeProbeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.galleryai.DEBUG_COMPOSE_PROBE" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

@@ -1,0 +1,27 @@
+=== GalleryAI v2.0 Benchmark Report (24 images) ===
+Cold#1=7079ms | Warm P50=7928ms | Warm P90=10253ms | Max=13859ms
+OrtSessionManager evicted=[u2netp, yolo11n_pose, nima_mobilenetv2, gaic_mobilenetv2] | NativeAllocated before=17448KB afterRelease=129288KB
+[#1] img_00.jpg scene=风光 orig=77(nima=6.5) keepOrig=false tiltOnly=null slots=[CINEMATIC:80@0°, FOCUS_TIGHT:80@0°, REFINE:78@0°] ms=7079
+[#2] img_01.jpg scene=风光 orig=72(nima=5.7) keepOrig=false tiltOnly=null slots=[REFINE:73@0°, FOCUS_TIGHT:76@0°, CINEMATIC:73@0°] ms=9627
+[#3] img_02.jpg scene=通用 orig=45(nima=3.4) keepOrig=false tiltOnly=null slots=[REFINE:46@0°, FOCUS_TIGHT:50@0°, CINEMATIC:51@0°] ms=7011
+[#4] img_03.jpg scene=极简 orig=59(nima=4.3) keepOrig=false tiltOnly=null slots=[REFINE:60@0°, FOCUS_TIGHT:62@2°, CINEMATIC:65@0°] ms=2437
+[#5] img_04.jpg scene=极简 orig=41(nima=2.2) keepOrig=false tiltOnly=null slots=[REFINE:43@5°, CINEMATIC:42@0°, FOCUS_TIGHT:40@0°] ms=11012
+[#6] img_05.jpg scene=风光 orig=33(nima=1.7) keepOrig=false tiltOnly=null slots=[REFINE:34@0°, CINEMATIC:39@0°, FOCUS_TIGHT:37@0°] ms=13859
+[#7] img_06.jpg scene=风光 orig=61(nima=5.0) keepOrig=false tiltOnly=null slots=[REFINE:65@0°, CINEMATIC:75@0°, FOCUS_TIGHT:66@0°] ms=7928
+[#8] img_07.jpg scene=通用 orig=63(nima=5.2) keepOrig=false tiltOnly=null slots=[CINEMATIC:65@0°, FOCUS_TIGHT:60@0°, REFINE:65@0°] ms=12385
+[#9] img_08.jpg scene=风光 orig=51(nima=3.9) keepOrig=false tiltOnly=null slots=[REFINE:53@0°, CINEMATIC:64@0°, FOCUS_TIGHT:57@0°] ms=9668
+[#10] img_09.jpg scene=通用 orig=73(nima=6.3) keepOrig=true tiltOnly=null slots=[] ms=8966
+[#11] img_10.jpg scene=风光 orig=57(nima=4.4) keepOrig=false tiltOnly=null slots=[REFINE:70@0°, CINEMATIC:66@0°, FOCUS_TIGHT:71@0°] ms=9202
+[#12] img_11.jpg scene=风光 orig=76(nima=6.4) keepOrig=false tiltOnly=null slots=[CINEMATIC:78@0°, FOCUS_TIGHT:78@0°, REFINE:76@0°] ms=2871
+[#13] img_12.jpg scene=建筑 orig=70(nima=5.8) keepOrig=true tiltOnly=null slots=[] ms=7065
+[#14] img_13.jpg scene=建筑 orig=72(nima=5.4) keepOrig=false tiltOnly=null slots=[REFINE:73@0°, CINEMATIC:72@0°, FOCUS_TIGHT:75@0°] ms=6688
+[#15] img_14.jpg scene=风光 orig=72(nima=6.0) keepOrig=false tiltOnly=null slots=[REFINE:75@0°, CINEMATIC:77@0°, FOCUS_TIGHT:72@0°] ms=7807
+[#16] img_15.jpg scene=极简 orig=71(nima=5.7) keepOrig=true tiltOnly=null slots=[] ms=7746
+[#17] img_16.jpg scene=风光 orig=63(nima=4.9) keepOrig=false tiltOnly=null slots=[REFINE:70@0°, CINEMATIC:73@0°, FOCUS_TIGHT:64@0°] ms=9643
+[#18] img_17.jpg scene=通用 orig=61(nima=5.0) keepOrig=true tiltOnly=null slots=[] ms=8555
+[#19] img_18.jpg scene=风光 orig=49(nima=3.9) keepOrig=false tiltOnly=null slots=[REFINE:49@0°, CINEMATIC:65@0°, FOCUS_TIGHT:56@0°] ms=6867
+[#20] img_19.jpg scene=街拍 orig=72(nima=5.2) keepOrig=false tiltOnly=null slots=[FOCUS_TIGHT:73@0°] ms=4395
+[#21] img_20.jpg scene=通用 orig=66(nima=5.1) keepOrig=false tiltOnly=null slots=[REFINE:71@0°, FOCUS_TIGHT:77@0°] ms=4651
+[#22] img_21.jpg scene=风光 orig=62(nima=4.6) keepOrig=false tiltOnly=null slots=[REFINE:62@3°, CINEMATIC:64@0°, FOCUS_TIGHT:77@0°] ms=10253
+[#23] img_22.jpg scene=风光 orig=68(nima=5.8) keepOrig=false tiltOnly=-2.711632 slots=[REFINE:66@-3°] ms=8204
+[#24] img_23.jpg scene=通用 orig=67(nima=5.8) keepOrig=false tiltOnly=null slots=[REFINE:69@0°] ms=3358

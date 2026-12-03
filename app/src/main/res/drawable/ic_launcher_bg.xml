@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 相册图标背景层：皇家深蓝→亮丽蔚蓝对角渐变（月照山峦）。
+     坐标系 512（与设计稿一致），满幅填充，squircle 裁切由启动器完成。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path android:pathData="M0,0 L512,0 L512,512 L0,512 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="76.8" android:startY="0"
+                android:endX="435.2" android:endY="512">
+                <item android:offset="0" android:color="#FF124EE8" />
+                <item android:offset="1" android:color="#FF2A8EFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

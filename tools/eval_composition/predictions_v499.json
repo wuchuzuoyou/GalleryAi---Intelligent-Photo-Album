@@ -1,0 +1,842 @@
+{
+  "img_00.jpg": {
+    "category": "风光",
+    "overall_orig": 77,
+    "nima_orig": 6.539183616638184,
+    "keep_original": false,
+    "duration_ms": 6175,
+    "candidates": [
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (80分)",
+        "rect": [
+          0.100000024,
+          0.34778243,
+          1,
+          0.5755949
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (80分)",
+        "rect": [
+          0.1744105,
+          0.3646574,
+          0.8744105,
+          0.5418449
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (79分)",
+        "rect": [
+          0,
+          0.27184492,
+          0.9,
+          0.4996574
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_01.jpg": {
+    "category": "风光",
+    "overall_orig": 72,
+    "nima_orig": 5.6569695472717285,
+    "keep_original": false,
+    "duration_ms": 8956,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (74分)",
+        "rect": [
+          0,
+          0,
+          0.85,
+          0.85
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (76分)",
+        "rect": [
+          0.0659897,
+          0,
+          0.5909897,
+          0.7
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (73分)",
+        "rect": [
+          0.11038968,
+          0.12864196,
+          0.91038966,
+          0.578642
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_02.jpg": {
+    "category": "通用",
+    "overall_orig": 45,
+    "nima_orig": 3.3797876834869385,
+    "keep_original": false,
+    "duration_ms": 6566,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (46分)",
+        "rect": [
+          0,
+          0.25,
+          1,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (51分)",
+        "rect": [
+          0,
+          0.66748047,
+          0.6650391,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (51分)",
+        "rect": [
+          0,
+          0.35459018,
+          0.9,
+          0.86084014
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_03.jpg": {
+    "category": "极简",
+    "overall_orig": 57,
+    "nima_orig": 4.3428425788879395,
+    "keep_original": false,
+    "duration_ms": 8778,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (58分)",
+        "rect": [
+          0,
+          0,
+          0.8364258,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (57分)",
+        "rect": [
+          0,
+          0.482647,
+          0.9,
+          0.82310236
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (67分)",
+        "rect": [
+          0.100000024,
+          0.3649251,
+          1,
+          0.970179
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_04.jpg": {
+    "category": "极简",
+    "overall_orig": 41,
+    "nima_orig": 2.2488350868225098,
+    "keep_original": false,
+    "duration_ms": 10571,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (43分)",
+        "rect": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "rot": 5.234690189361572
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (61分)",
+        "rect": [
+          0,
+          0.32500005,
+          0.9,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (43分)",
+        "rect": [
+          0.08067542,
+          0,
+          0.8306754,
+          1
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_05.jpg": {
+    "category": "风光",
+    "overall_orig": 33,
+    "nima_orig": 1.6945167779922485,
+    "keep_original": false,
+    "duration_ms": 13133,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (34分)",
+        "rect": [
+          0.111111104,
+          0,
+          1,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (39分)",
+        "rect": [
+          0.22266719,
+          0.27699387,
+          0.92266715,
+          0.5723064
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (44分)",
+        "rect": [
+          0,
+          0.18139699,
+          0.8,
+          0.631397
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_06.jpg": {
+    "category": "风光",
+    "overall_orig": 61,
+    "nima_orig": 4.95777702331543,
+    "keep_original": false,
+    "duration_ms": 7788,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (65分)",
+        "rect": [
+          0,
+          0.12474245,
+          1,
+          0.87474245
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (75分)",
+        "rect": [
+          0,
+          0.51224244,
+          0.8,
+          0.8497424
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (72分)",
+        "rect": [
+          0.0053015947,
+          0.34664246,
+          0.8053016,
+          0.7966425
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_07.jpg": {
+    "category": "通用",
+    "overall_orig": 63,
+    "nima_orig": 5.20039176940918,
+    "keep_original": false,
+    "duration_ms": 11957,
+    "candidates": [
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (64分)",
+        "rect": [
+          0.19999999,
+          0.3039124,
+          1,
+          0.83599573
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (62分)",
+        "rect": [
+          0.21403104,
+          0.0976415,
+          0.914031,
+          0.71840537
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (69分)",
+        "rect": [
+          0.49862787,
+          0.2479402,
+          0.94263726,
+          0.9479402
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_08.jpg": {
+    "category": "风光",
+    "overall_orig": 51,
+    "nima_orig": 3.853287696838379,
+    "keep_original": false,
+    "duration_ms": 9208,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (53分)",
+        "rect": [
+          0.08851886,
+          0,
+          0.87885916,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (64分)",
+        "rect": [
+          0.05108905,
+          0.11302441,
+          0.75108904,
+          0.7772952
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (67分)",
+        "rect": [
+          0.2070699,
+          0.17354372,
+          0.76030815,
+          0.87354374
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_09.jpg": {
+    "category": "通用",
+    "overall_orig": 73,
+    "nima_orig": 6.258585453033447,
+    "keep_original": true,
+    "duration_ms": 8210,
+    "candidates": []
+  },
+  "img_10.jpg": {
+    "category": "风光",
+    "overall_orig": 57,
+    "nima_orig": 4.424109935760498,
+    "keep_original": false,
+    "duration_ms": 8252,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (70分)",
+        "rect": [
+          0.100000024,
+          0,
+          1,
+          0.87666667
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (66分)",
+        "rect": [
+          0,
+          0.093723804,
+          0.8,
+          0.8729831
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (71分)",
+        "rect": [
+          0.1338315,
+          0,
+          0.6471395,
+          1
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_11.jpg": {
+    "category": "风光",
+    "overall_orig": 76,
+    "nima_orig": 6.411394119262695,
+    "keep_original": false,
+    "duration_ms": 2658,
+    "candidates": [
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (78分)",
+        "rect": [
+          0.30911484,
+          0,
+          0.7425321,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (78分)",
+        "rect": [
+          0.20979005,
+          0,
+          0.5754858,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (76分)",
+        "rect": [
+          0,
+          0.19999999,
+          0.8,
+          1
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_12.jpg": {
+    "category": "建筑",
+    "overall_orig": 70,
+    "nima_orig": 5.789050579071045,
+    "keep_original": true,
+    "duration_ms": 6698,
+    "candidates": []
+  },
+  "img_13.jpg": {
+    "category": "建筑",
+    "overall_orig": 72,
+    "nima_orig": 5.379695415496826,
+    "keep_original": false,
+    "duration_ms": 6080,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (73分)",
+        "rect": [
+          0,
+          0.09818846,
+          1,
+          0.8981884
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (72分)",
+        "rect": [
+          0.14999998,
+          0.29313636,
+          1,
+          0.5082926
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (77分)",
+        "rect": [
+          0,
+          0.18149512,
+          0.8,
+          0.6614951
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_14.jpg": {
+    "category": "风光",
+    "overall_orig": 72,
+    "nima_orig": 5.977795600891113,
+    "keep_original": false,
+    "duration_ms": 7239,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (75分)",
+        "rect": [
+          0.0067001283,
+          0,
+          0.84003353,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (77分)",
+        "rect": [
+          0.017804325,
+          0.16516209,
+          0.6740543,
+          0.8651621
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (78分)",
+        "rect": [
+          0.16870013,
+          0.12696207,
+          0.83536685,
+          0.9269621
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_15.jpg": {
+    "category": "极简",
+    "overall_orig": 71,
+    "nima_orig": 5.74945068359375,
+    "keep_original": true,
+    "duration_ms": 7049,
+    "candidates": []
+  },
+  "img_16.jpg": {
+    "category": "风光",
+    "overall_orig": 59,
+    "nima_orig": 4.876941204071045,
+    "keep_original": false,
+    "duration_ms": 9810,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (73分)",
+        "rect": [
+          0,
+          0,
+          1,
+          0.75
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (80分)",
+        "rect": [
+          0.045577377,
+          0.20224659,
+          0.84557736,
+          0.5397466
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (79分)",
+        "rect": [
+          0.3,
+          0.17748825,
+          1,
+          0.52748823
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_17.jpg": {
+    "category": "通用",
+    "overall_orig": 61,
+    "nima_orig": 4.968923568725586,
+    "keep_original": false,
+    "duration_ms": 8539,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (60分)",
+        "rect": [
+          0,
+          0.25,
+          1,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (68分)",
+        "rect": [
+          0,
+          0.3875,
+          1,
+          0.809375
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (68分)",
+        "rect": [
+          0.04340273,
+          0.19658306,
+          0.665625,
+          0.8965831
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_18.jpg": {
+    "category": "风光",
+    "overall_orig": 49,
+    "nima_orig": 3.854933738708496,
+    "keep_original": false,
+    "duration_ms": 6463,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (49分)",
+        "rect": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "rot": 0.1346592903137207
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (69分)",
+        "rect": [
+          0,
+          0.38974357,
+          0.8,
+          0.6297436
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (56分)",
+        "rect": [
+          0,
+          0.16974357,
+          1,
+          0.6197436
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_19.jpg": {
+    "category": "街拍",
+    "overall_orig": 72,
+    "nima_orig": 5.202317237854004,
+    "keep_original": false,
+    "duration_ms": 4080,
+    "candidates": [
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (75分)",
+        "rect": [
+          0,
+          0.267226,
+          1,
+          0.94222593
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_20.jpg": {
+    "category": "通用",
+    "overall_orig": 66,
+    "nima_orig": 5.106253147125244,
+    "keep_original": false,
+    "duration_ms": 7379,
+    "candidates": [
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (78分)",
+        "rect": [
+          0.16249996,
+          0.415625,
+          0.9625,
+          0.775625
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (70分)",
+        "rect": [
+          0,
+          0.325,
+          1,
+          1
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (79分)",
+        "rect": [
+          0.2625,
+          0.16467208,
+          0.9625,
+          0.7946721
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_21.jpg": {
+    "category": "风光",
+    "overall_orig": 62,
+    "nima_orig": 4.6300740242004395,
+    "keep_original": false,
+    "duration_ms": 10113,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (62分)",
+        "rect": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "rot": 2.716400146484375
+      },
+      {
+        "source": "v4.9.9_cinematic",
+        "label": "叙事重构 (64分)",
+        "rect": [
+          0,
+          0,
+          0.9930556,
+          0.4189453
+        ],
+        "rot": 0
+      },
+      {
+        "source": "v4.9.9_focus_tight",
+        "label": "极简特写 (76分)",
+        "rect": [
+          0.12815323,
+          0.23106375,
+          0.7503755,
+          0.9310638
+        ],
+        "rot": 0
+      }
+    ]
+  },
+  "img_22.jpg": {
+    "category": "风光",
+    "overall_orig": 68,
+    "nima_orig": 5.781766891479492,
+    "keep_original": false,
+    "duration_ms": 7702,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (66分)",
+        "rect": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "rot": -2.711632013320923
+      }
+    ]
+  },
+  "img_23.jpg": {
+    "category": "通用",
+    "overall_orig": 67,
+    "nima_orig": 5.77914571762085,
+    "keep_original": false,
+    "duration_ms": 3194,
+    "candidates": [
+      {
+        "source": "v4.9.9_refine",
+        "label": "克制微调 (69分)",
+        "rect": [
+          0,
+          0,
+          1,
+          0.9137056
+        ],
+        "rot": 0
+      }
+    ]
+  }
+}

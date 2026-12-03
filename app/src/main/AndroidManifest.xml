@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
+    <!-- Android 11+ 包可见性:解析能处理图片/视频编辑的应用(小米相册编辑器等) -->
+    <!-- M5:裁剪页旋转/滑杆的马达振动反馈 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 胶片导出：前台服务 + 进度通知（HyperOS 焦点通知需要通知权限） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 导出期间保持 CPU 唤醒：前台服务本身不阻止设备 suspend，
+         实测锁屏后进入 doze，进度会冻在 22% -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 锁屏导出：MIUI 省电会在灭屏后禁用 wakelock（实测进度冻在 4%），
+         需要用户把本应用加入"不优化"白名单才能真正后台跑完 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- v2.8.0:AI 增强模式(可选,默认关)——用户显式开启后上传压缩缩略图到自配 API -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- v2.0 隐私边界:仅在 Wi-Fi(非按流量计费网络)下自动云端增强判定 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="image/jpeg" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT" />
+            <data android:mimeType="video/*" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".GalleryAiApp"
+        android:allowBackup="true"
+        android:hardwareAccelerated="true"
+        android:largeHeap="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.GalleryAI">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.GalleryAI">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- v4.6.0：Spektra 胶片模拟与 M9 引擎的 adb 自检/台架 Activity 随功能一并移除。 -->
+
+        <!-- 使用 Hilt 自定义 WorkManager 初始化 -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+        <!-- 胶片显影导出：长任务（12.6MP 数分钟）走前台服务，
+             离开页面/切后台也继续，通知栏保留进度，支持 HyperOS 焦点通知 -->
+        <service
+            android:name=".film.FilmExportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+    </application>
+</manifest>

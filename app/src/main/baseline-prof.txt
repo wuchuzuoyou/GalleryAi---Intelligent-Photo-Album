@@ -1,0 +1,36 @@
+# GalleryAI Baseline Profile(v4.0.0 流畅度专项,2026-10-05)
+# 语法(Parkway 格式):方法规则 = <flags><类>-><方法>(参数)<返回类型>;类规则 = 仅 L<类>;
+# 注意:类规则不支持 flags(会报 "Class rules don't support flags")——
+# 方法级 AOT 用 ->**(**)** 通配,类预加载用裸 L 规则。
+# AGP 9 原生打包为 APK 内 dexopt profile;minSdk 34 下 ART 安装期直接 AOT,
+# 冷启动/照片流首滚/查看器热点的 JIT 编译抖动从机制上消除。
+
+# ---- 应用自身:启动/照片流/查看器/玻璃底栏/HNCS 管线/徕卡一瞬 ----
+HSPLcom/galleryai/**;->**(**)**
+Lcom/galleryai/**;
+
+# ---- Jetpack Compose 全家桶(重组/宿主/动画/UI 图形) ----
+HSPLandroidx/compose/**;->**(**)**
+Landroidx/compose/**;
+
+# ---- 生命周期/导航/分页(Room/WorkManager 冷路径价值低,不收) ----
+HSPLandroidx/lifecycle/**;->**(**)**
+Landroidx/lifecycle/**;
+HSPLandroidx/navigation/**;->**(**)**
+Landroidx/navigation/**;
+HSPLandroidx/paging/**;->**(**)**
+Landroidx/paging/**;
+
+# ---- Coil 图片加载(照片流吞吐核心) ----
+HSPLcoil/**;->**(**)**
+Lcoil/**;
+
+# ---- miuix 组件库 + Kyant0 液态玻璃(backdrop/shapes,底栏采样-模糊-透镜链) ----
+HSPLtop/yukonga/miuix/**;->**(**)**
+Ltop/yukonga/miuix/**;
+HSPLcom/kyant/**;->**(**)**
+Lcom/kyant/**;
+
+# ---- 协程热点(调度/续体) ----
+HSPLkotlinx/coroutines/**;->**(**)**
+Lkotlinx/coroutines/**;

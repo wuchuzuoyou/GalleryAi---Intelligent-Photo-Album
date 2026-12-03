@@ -1,0 +1,16 @@
+# 由 tools/film/gen_fixtures.py 生成，勿手改
+raw=IMG_20261011_081732.dng
+dcp=xiaomi14u_wide.dcp
+stride=20
+n=31570
+h=154
+w=205
+cct=6011.081093
+base_ev=0.000000
+hsm_dims=90,30,1
+hsm_srgb=0
+wb=2.639175,1.000000,1.822064
+films=classic_neg,provia
+case=classic_neg film=classic_neg dr=100 hl=0 sh=0 color=0 wbr=0 wbb=0 cce=0 fxb=0
+case=provia film=provia dr=100 hl=0 sh=0 color=0 wbr=0 wbb=0 cce=0 fxb=0
+case=classic_neg_tuned film=classic_neg dr=200 hl=-1 sh=2 color=1 wbr=-2 wbb=2 cce=1 fxb=1

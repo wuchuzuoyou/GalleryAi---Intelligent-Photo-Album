@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(composition_geom C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+add_library(composition_geom SHARED horizon_lsd.cpp)
+target_compile_options(composition_geom PRIVATE -O3 -ffast-math -Wall -Wextra)
+find_library(log-lib log)
+target_link_libraries(composition_geom ${log-lib})

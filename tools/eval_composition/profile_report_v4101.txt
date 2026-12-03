@@ -1,0 +1,20 @@
+=== Stage Breakdown (8 imgs, Debug APK) ===
+img_00.jpg: total=2158ms cand=78 scored=16 rot=6 stages={pre=41, genA=700, nimaB=458, orig=0, rulesC=453, rot=471, tail=35}
+img_01.jpg: total=2225ms cand=84 scored=16 rot=0 stages={pre=116, genA=412, nimaB=409, orig=0, rulesC=1233, rot=1, tail=54}
+img_02.jpg: total=3103ms cand=53 scored=16 rot=0 stages={pre=114, genA=1451, nimaB=415, orig=0, rulesC=1081, rot=2, tail=40}
+img_03.jpg: total=2210ms cand=11 scored=11 rot=6 stages={pre=89, genA=266, nimaB=308, orig=0, rulesC=790, rot=595, tail=162}
+img_04.jpg: total=3247ms cand=80 scored=16 rot=6 stages={pre=78, genA=407, nimaB=392, orig=1, rulesC=1480, rot=661, tail=228}
+img_05.jpg: total=2976ms cand=87 scored=16 rot=0 stages={pre=93, genA=444, nimaB=447, orig=1, rulesC=1798, rot=1, tail=192}
+img_06.jpg: total=1910ms cand=82 scored=16 rot=0 stages={pre=88, genA=355, nimaB=400, orig=0, rulesC=934, rot=1, tail=132}
+img_07.jpg: total=3431ms cand=86 scored=16 rot=0 stages={pre=95, genA=963, nimaB=492, orig=1, rulesC=1842, rot=2, tail=36}
+Total P50=2976ms Max=3431ms
+Stage[pre]: P50=93ms Max=116ms
+Stage[genA]: P50=444ms Max=1451ms
+Stage[nimaB]: P50=415ms Max=492ms
+Stage[orig]: P50=0ms Max=1ms
+Stage[rulesC]: P50=1233ms Max=1842ms
+Stage[rot]: P50=2ms Max=661ms
+Stage[tail]: P50=132ms Max=228ms
+Evicted=[u2netp, yolo11n_pose, nima_mobilenetv2, gaic_mobilenetv2]
+NativeHeap(KB): start=40284 peak=97305 afterEvict=42828 (delta=2544)
+VmRSS(KB):      start=433372 peak=524744 afterEvict=524152 (delta=90780)

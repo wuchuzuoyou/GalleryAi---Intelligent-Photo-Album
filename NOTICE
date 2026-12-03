@@ -1,0 +1,78 @@
+GalleryAI
+Copyright (c) 2026 GalleryAI contributors
+
+本产品包含第三方软件。各组件的许可条款以其上游仓库为准，以下为清单摘要。
+
+-------------------------------------------------------------------------------
+一、运行时依赖（Maven 构件，不随本仓库分发源码）
+-------------------------------------------------------------------------------
+以下均为 Apache License 2.0：
+  - androidx.*（Compose BOM / Material3 / core-ktx / lifecycle / activity /
+    navigation / paging3 / room / work / exifinterface / media3 / hilt）
+  - top.yukonga.miuix.kmp:miuix-ui, miuix-preference 0.9.3
+    https://github.com/compose-miuix-ui/miuix
+  - io.github.kyant0:backdrop 2.0.1（液态玻璃 / 实时模糊管线）
+    io.github.kyant0:shapes 1.2.1（SDF 形状）
+    https://github.com/Kyant0/AndroidLiquidGlass
+  - io.coil-kt:coil-compose, coil-video 2.7.0
+  - com.google.accompanist:accompanist-permissions 0.36.0
+  - com.google.dagger:hilt-android 2.60.1
+
+以下为 MIT License：
+  - com.microsoft.onnxruntime:onnxruntime-android 1.19.2
+    https://github.com/microsoft/onnxruntime
+
+以下为 Google 专有许可（非开源，需遵守各自 SDK 服务条款，且运行时由
+Google Play services 下发，本仓库不分发其二进制）：
+  - com.google.mlkit:image-labeling 17.0.9
+  - com.google.mlkit:text-recognition-chinese 16.0.1
+  - com.google.mlkit:face-detection 16.1.6
+
+-------------------------------------------------------------------------------
+二、模型与 LUT 资产（不随本仓库分发）
+-------------------------------------------------------------------------------
+本仓库的 feature/composition/src/main/assets/{models,luts} 已被 .gitignore
+排除，构建产物中这些能力会自动降级（跳过美学评分 / 主体分割 / 内置 LUT），
+不影响其余功能。
+
+（注意：M9 引擎所需的 ROM 派生资产不适用本节 —— 那批是**随包分发**的，
+  其来源与性质见第三节。）
+
+  - U²-Net-lite（u2netp）权重：https://github.com/xuebinqin/U-2-Net
+    上游许可请以上游仓库声明为准，使用者需自行确认再分发权利。
+  - NIMA（MobileNetV2 变体）：https://github.com/titu1994/neural-image-assessment
+    权重源自 AVA 等美学数据集，再分发前请自行确认数据集条款。
+  - 内置 LUT 拼图：由 tools/lut/ 工具链从使用者自有 LUT 库生成；
+    原仓库附带的拼图来源含第三方商业 LUT，不允许再分发，已移除。
+
+-------------------------------------------------------------------------------
+三、M9 引擎资产（ROM 派生，随本仓库分发）
+-------------------------------------------------------------------------------
+「徕卡一瞬 M9」端上引擎（app/src/main/cpp/m9/ → libm9core.so）所需的调校数据与
+滤镜参数，提取自小米 17 Ultra 机型 ROM（OS 3.0.308）的相机组件。
+
+这些文件**不是本项目创作**，也不属于可自由再分发的开源资产。与第二节的处置
+不同，本仓库选择随包分发它们 —— 这是使用者的自主决定；使用者需自行确认在自身
+使用场景下的再分发权利。参考实现 OffLineM9：
+  https://github.com/benbaobaoshigemi/OffLineM9
+
+  - app/src/main/assets/m9/leica_filter_param_m9_snapshot.bin
+    app/src/main/assets/m9/leica_filter_param_m9_preview.bin
+      来源：ROM /odm/etc/camera/ 下同名文件的**逐字节复制**。
+  - app/src/main/assets/m9/m9_tuning.bin
+      来源：由 ROM 的 tuning 查表数据（Legend 快照档）编译生成。
+  - app/src/main/assets/m9/m9_ae.bin
+      来源：由 ROM 的 AE 命名表编译生成。
+  - app/src/main/assets/m9/display_p3.icc
+      来源：ROM 内 libultrahdr 输出的 Display P3 描述文件。
+
+  （P3 阶段的 StyleTrans 神经网络权重由 ROM 相机上下文二进制还原，性质同上；
+    其入库时请一并登记于本节。）
+
+注：本项目对 M9 管线的 C++/Kotlin 移植代码本身为原创，上述数据文件不是。
+
+-------------------------------------------------------------------------------
+四、构建工具
+-------------------------------------------------------------------------------
+  - Gradle wrapper 脚本（gradlew / gradlew.bat）Copyright © 2015 the original
+    authors，Apache License 2.0。
