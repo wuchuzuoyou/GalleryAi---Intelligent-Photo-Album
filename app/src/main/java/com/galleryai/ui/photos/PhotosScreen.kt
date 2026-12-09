@@ -15,11 +15,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -58,6 +67,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,7 +77,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import com.galleryai.composition.ui.icons.MiTune
 import com.galleryai.composition.ui.icons.miPhotos
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
@@ -139,14 +149,14 @@ import kotlin.math.abs
  * 本就把 4:3 打成 3 张/行,与 3 列方格视觉密度对齐,切换不再有"突然变大"的落差。
  */
 val PHOTO_LAYOUT_LADDER = com.galleryai.data.PHOTO_LAYOUT_COLUMNS
-const val DEFAULT_LAYOUT_IDX = 1  // 默认 3 列方格
+const val DEFAULT_LAYOUT_IDX = 0  // 默认 0 = 自适应拼贴（照片完整显示不裁切）
 
 /**
- * 页面统一基线(2026-11-01 视觉对齐):标题、日期胶囊、网格内容、骨架占位共用同一条
- * 左缘 16dp;照片本身在格子内再留 2dp,因此照片可见左缘 = 18dp,胶囊左缘补 2dp
- * 与之对齐(见 [CHUNK_EDGE_PAD])。
+ * 照片墙贴边与格间细缝：左右 0dp 贴屏幕边缘（取消两侧白边），照片间 1.5dp 细缝；
+ * 日期文字头保持 12dp 左内边距，与顶栏大标题左缘对齐。
  */
-private val PAGE_INSET = com.galleryai.ui.theme.PageInsets.H
+private val PAGE_INSET = com.galleryai.ui.theme.PageInsets.GridEdge
+private val GRID_GAP = com.galleryai.ui.theme.PageInsets.GridGap
 
 /** 入场动画"已播过"的进程级记忆(照片 uri)。用普通集合 + 同步包装:
  *  只做 membership 查询,不需要 Compose 状态语义,也避免观察者遍地开花。 */
@@ -154,18 +164,15 @@ private object EntranceIntro {
     val seen: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 }
 
-/** 块内左缘补偿:让日期文字的左缘与照片可见左缘落在同一条竖线上。 */
-private val CHUNK_EDGE_PAD = com.galleryai.ui.theme.PageInsets.Cell
+/** 日期文字与骨架条的左缘留白：照片贴边后日期标题仍与顶栏标题保持视觉对齐。 */
+private val CHUNK_EDGE_PAD = com.galleryai.ui.theme.PageInsets.H + com.galleryai.ui.theme.PageInsets.Cell
 
 /** 日期头(2026-11-08 重构为格式塔亲密性间距):
  *  上距 20dp(切断与上一组图组的关联)/ 文字行 22dp / 下距 6dp(紧贴当天照片),
  *  合计 48dp。**渲染高度与 computeChunkHeightsPx 必须共用这个值** ——
  *  两处不一致会让快滚条"指哪打哪"漂移(旧版踩过)。 */
-private val DATE_HEADER_TOP = 20.dp
-private val DATE_HEADER_LINE = 22.dp
-private val DATE_HEADER_LINE_SP = 22.sp
-private val DATE_HEADER_BOTTOM = 6.dp
-private val DATE_HEADER_HEIGHT = DATE_HEADER_TOP + DATE_HEADER_LINE + DATE_HEADER_BOTTOM
+/** 日期文字改为贴顶悬浮实时变化,行内不再插入大段留白隔离带,与 computeChunkHeightsPx 共用 0.dp 口径。 */
+private val DATE_HEADER_HEIGHT = 0.dp
 
 /** 低清预热尺寸(px)。快滚兜底用:解码成本 ~1-2ms/张,可广范围铺设,
  *  快滚时命中它即出模糊缩略图,而非空白占位块。独立于网格解码尺寸存在,
@@ -327,48 +334,7 @@ private fun ChunkSection(
     }
     val entrancePhase: () -> Float = remember(entrance) { { entrance.value } }
     Column(modifier = modifier.fillMaxWidth()) {
-        // 日期头(2026-11-02 去胶囊):原来是 surfaceVariant 圆角胶囊,实测在这套浅色
-        // 主题下底色几乎与背景同色——肉眼看到的只有文字,而文字被 14dp 内边距推到
-        // 32dp 左缘,比照片左缘(18dp)内缩整整 14dp,"对齐"等于没做。现在改成
-        // **纯文字 + 固定 32dp 高**:左缘 = 16(版心) + 2(格内补偿) = 18dp,
-        // 与照片可见左缘落在同一条竖线上。高度写死是为了让 computeChunkHeightsPx
-        // 的口径稳定(字号行高随字体度量浮动会带偏快滚条)。
-        if (chunk.label != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(DATE_HEADER_HEIGHT)
-                    .padding(start = CHUNK_EDGE_PAD),
-                // 底对齐:日期贴着下方图组(亲密性),上方留白自然成为组间距
-                contentAlignment = Alignment.BottomStart,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    modifier = Modifier.padding(bottom = DATE_HEADER_BOTTOM),
-                ) {
-                    Text(
-                        text = chunk.label,
-                        fontSize = 16.sp,
-                        lineHeight = DATE_HEADER_LINE_SP,
-                        fontWeight = FontWeight.SemiBold,
-                        color = com.galleryai.ui.theme.Ink.primary,
-                        maxLines = 1,
-                    )
-                    // 张数附注(2026-11-08):一眼读出这组的分量,同时给日期一个视觉"尾音"。
-                    // 只挂每天第一块,所以显示的是**当天总数**而不是块内数量。
-                    if (chunk.dayCount > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "· ${chunk.dayCount}",
-                            fontSize = 12.sp,
-                            color = com.galleryai.ui.theme.Ink.muted,
-                            maxLines = 1,
-                            modifier = Modifier.padding(bottom = 1.dp),
-                        )
-                    }
-                }
-            }
-        }
+        // 时间已在顶部悬浮胶囊随当前视口实时变化,图库流改为无缝连续贴边铺排,不再插入 48dp 白条隔断。
         val rows = remember(chunk.items, chunk.rowSizes, ladderIdx) {
             if (mosaicMode) {
                 sliceRowsBySizes(chunk.items, chunk.rowSizes)
@@ -396,8 +362,12 @@ private fun ChunkSection(
                     // (首版误写 coerceAtMost,只压宽行、管不住窄行,真机复测抓出)
                     val flooredSum = aspectSum.coerceAtLeast(0.1f)
                         .coerceAtLeast(MOSAIC_TAIL_MIN_ASPECT)
-                    val rowHeight = mosaicRowWidth / flooredSum
-                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    val netWidth = (mosaicRowWidth - GRID_GAP * (row.size - 1)).coerceAtLeast(1.dp)
+                    val rowHeight = netWidth / flooredSum
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
+                        modifier = Modifier.padding(bottom = GRID_GAP),
+                    ) {
                         row.forEachIndexed { colIdx, m ->
                             val r = itemAspect(m)
                             val key = m.uri.toString()
@@ -424,6 +394,8 @@ private fun ChunkSection(
                                 enterPhase = if (entranceMode != 0) entrancePhase else null,
                                 enterIndex = (rowIdx * 4 + colIdx).coerceAtMost(9),
                                 enterSubtle = entranceMode == 2,
+                                cellPadding = 0.dp,
+                                cornerRadius = 0.dp,
                                 // 点击 lambda remember(key) 稳定化:否则每次组合都是新实例,
                                 // MediaThumbnail 的 combinedClickable 参数永远不稳定,
                                 // 滚动中每格都重挂手势;lambda 内读 selectionMode 是
@@ -445,12 +417,10 @@ private fun ChunkSection(
                     }
                 } else {
                     Row(
-                        // 行内不再额外留缝(2026-11-08):格子自带 2dp 内边距 → 相邻两张
-                        // 之间天然 4dp、上下行之间也是 4dp。原先再叠 spacedBy(2dp) 会让
-                        // 横向缝隙 6dp、纵向 4dp,横竖不一致,而且拼贴行按 maxWidth 铺满后
-                        // 多出来的这 4dp 会把末格挤出右边界。
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = GRID_GAP),
                     ) {
                         row.forEachIndexed { colIdx, m ->
                             val r = itemAspect(m)
@@ -479,6 +449,8 @@ private fun ChunkSection(
                                 enterPhase = if (entranceMode != 0) entrancePhase else null,
                                 enterIndex = (rowIdx * 4 + colIdx).coerceAtMost(9),
                                 enterSubtle = entranceMode == 2,
+                                cellPadding = 0.dp,
+                                cornerRadius = 0.dp,
                                 // 点击 lambda remember(key) 稳定化:否则每次组合都是新实例,
                                 // MediaThumbnail 的 combinedClickable 参数永远不稳定,
                                 // 滚动中每格都重挂手势;lambda 内读 selectionMode 是
@@ -508,8 +480,10 @@ private fun ChunkSection(
                 val cellPx = with(LocalDensity.current) { cell.toPx() }.toInt()
                     .coerceAtLeast(64)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = GRID_GAP),
                 ) {
                     row.forEachIndexed { colIdx, m ->
                         val key = m.uri.toString()
@@ -517,7 +491,7 @@ private fun ChunkSection(
                         val entranceMode = remember(key) {
                             if (entranceSeen.contains(key)) 0 else entranceAllowed()
                         }
-                        MediaThumbnail(
+                            MediaThumbnail(
                             item = m,
                             ratio = 1f,
                             modifier = Modifier.width(cell),
@@ -531,6 +505,8 @@ private fun ChunkSection(
                             enterPhase = if (entranceMode != 0) entrancePhase else null,
                             enterIndex = (rowIdx * gridColumns + colIdx).coerceAtMost(9),
                             enterSubtle = entranceMode == 2,
+                            cellPadding = 0.dp,
+                            cornerRadius = 0.dp,
                             onLongClick = remember(key) {
                                 { viewModel.enterSelection(m) }
                             },
@@ -563,7 +539,11 @@ fun PhotosScreen(
     extraBottomPadding: Dp = 0.dp,
     backdrop: com.kyant.backdrop.Backdrop? = null,
     titleBlur: Boolean = true,
-    defaultLayout: Int = 1,
+    defaultLayout: Int = DEFAULT_LAYOUT_IDX,
+    /** 自适应握持开启时底栏会移到侧边，底部渐进模糊不再对位，直接关掉。 */
+    adaptiveGrip: Boolean = false,
+    /** 底部渐进模糊独立开关（设置页「底部渐进模糊」）。 */
+    bottomFade: Boolean = true,
     gridPlacement: Boolean = true,
     /** 双指切挡/挡位变化上报:宿主写 prefs 并同步设置页 state,
      *  使"用户切过的布局"成为跨会话默认(此前仅内存态,打开照片返回会被
@@ -637,13 +617,14 @@ fun PhotosScreen(
     // 大标题收缩进度提供者:gridState 只在网格分支作用域内,由该分支通过
     // SideEffect 注入 lambda;overlay 的 graphicsLayer 内逐帧调用它(读
     // LazyGridState 快照,零重组/零文本重测量)。非网格分支保持常 0(标题不收缩)
-    var titleProgressFn by remember { mutableStateOf<() -> Float>({ 0f }) }
-    // 局部采集层(2026-11-20):只包裹下方网格内容 Column,与 TitleBarOverlay 同级分离,
-    // 彻底避开 NavHost 外层采集导致的 RenderNode 自递归崩溃,顶栏安全启用真高斯模糊。
+    var scrolledFn by remember { mutableStateOf<() -> Boolean>({ false }) }
+    var headerCollapseFraction by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var currentDateLabel by remember { mutableStateOf("") }
+    var jumpTopAction by remember { mutableStateOf<() -> Unit>({}) }
     val gridBackdrop = rememberLayerBackdrop()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val isGridScrolled by remember {
-        androidx.compose.runtime.derivedStateOf { titleProgressFn() > 0.02f }
+        androidx.compose.runtime.derivedStateOf { scrolledFn() }
     }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().layerBackdrop(gridBackdrop)) {
@@ -697,7 +678,9 @@ fun PhotosScreen(
                     viewModel.setPhotoLadder(defaultLayout)
                     if (ladderIdx != defaultLayout) ladderIdx = defaultLayout
                 }
-                LaunchedEffect(ladderIdx) { viewModel.setPhotoLadder(ladderIdx) }
+                LaunchedEffect(ladderIdx) {
+                    viewModel.setPhotoLadder(ladderIdx)
+                }
                 // 切挡锚定:分块随挡位重建、条目索引漂移;记录第一可见块的首图 uri,
                 // 新分块就绪后跳回同一张,浏览位置不丢
                 var pendingAnchor by remember { mutableStateOf<String?>(null) }
@@ -724,11 +707,47 @@ fun PhotosScreen(
                 var lastSwitchElapsed by remember { mutableLongStateOf(0L) }
 
                 val gridState = rememberLazyGridState()
-                // 注入大标题收缩进度(P2):lambda 在标题的 graphicsLayer 内逐帧求值
+                val headerCollapseRangePx = with(LocalDensity.current) { 82.dp.toPx() }
+                val headerCollapsePx by remember {
+                    androidx.compose.runtime.derivedStateOf {
+                        if (gridState.firstVisibleItemIndex > 0) headerCollapseRangePx
+                        else gridState.firstVisibleItemScrollOffset.toFloat().coerceAtMost(headerCollapseRangePx)
+                    }
+                }
+                val collapseFraction by remember {
+                    androidx.compose.runtime.derivedStateOf {
+                        (headerCollapsePx / headerCollapseRangePx).coerceIn(0f, 1f)
+                    }
+                }
+                LaunchedEffect(collapseFraction) {
+                    headerCollapseFraction = collapseFraction
+                }
+                val activeEpochSec by remember(dayMeta) {
+                    androidx.compose.runtime.derivedStateOf {
+                        if (dayMeta.isEmpty()) 0L
+                        else dayMeta[gridState.firstVisibleItemIndex.coerceIn(0, dayMeta.lastIndex)].firstEpochSec
+                    }
+                }
+                val liveDateText by remember {
+                    androidx.compose.runtime.derivedStateOf {
+                        if (activeEpochSec > 0L) com.galleryai.util.Dates.dayLabel(activeEpochSec) else ""
+                    }
+                }
+                LaunchedEffect(liveDateText) {
+                    currentDateLabel = liveDateText
+                }
                 androidx.compose.runtime.SideEffect {
-                    titleProgressFn = {
-                        if (gridState.firstVisibleItemIndex > 0) 1f
-                        else (gridState.firstVisibleItemScrollOffset / 140f).coerceIn(0f, 1f)
+                    scrolledFn = {
+                        gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 8
+                    }
+                    jumpTopAction = {
+                        scope.launch {
+                            if (gridState.firstVisibleItemIndex > 60) {
+                                gridState.scrollToItem(0)
+                            } else {
+                                gridState.animateScrollToItem(0)
+                            }
+                        }
                     }
                 }
                 // 滚动状态上报(底栏 P5 降级依据):仅边沿变化触发(进入/退出滚动)
@@ -885,7 +904,7 @@ fun PhotosScreen(
                         .weight(1f)
                 ) {
                     val uniformCell =
-                        if (gridColumns > 0) (maxWidth - 2.dp * (gridColumns - 1)) / gridColumns else 0.dp
+                        if (gridColumns > 0) (maxWidth - GRID_GAP * (gridColumns - 1)) / gridColumns else 0.dp
 
                     // 当前可见块下标/块内偏移:拖动条几何换算与补齐分波共用
                     val firstDayIndex by remember {
@@ -1031,19 +1050,9 @@ fun PhotosScreen(
                             .getOrNull(gridState.firstVisibleItemIndex)
                             ?.items?.firstOrNull()?.uri?.toString()
                         scope.launch {
-                            // 【切挡时序(修"4/5 列切挡抽搐")】旧实现把三件重活挤在同一时刻:
-                            // ①改挡→chunk 重建+高度表重算+LazyGrid 全屏重测量;②锚定
-                            // scrollToItem 跳位;③缩放脉冲。而淡出只到 0.3(仍看得见位置
-                            // 突变)——四/五列一屏格子多、重活更重,掉帧与位置跳变叠加即"抽搐"。
-                            // 现在:先淡到近乎不可见(70ms) → 改挡(突变被遮蔽) →
-                            // 等锚定滚动真正落地(消费 pendingAnchor,超时 320ms) →
-                            // 让出一帧 → 再淡入。用户只看到"淡出—淡入",看不到中间跳变。
                             gridAlpha.animateTo(0.06f, tween(70, easing = LinearEasing))
                             ladderIdx = (ladderIdx + if (denser) 1 else -1)
                                 .coerceIn(0, PHOTO_LAYOUT_LADDER.lastIndex)
-                            // 挡位持久化(问题3):切挡即写 prefs 并上报宿主同步
-                            // defaultLayout——返回照片页重组时
-                            // LaunchedEffect(defaultLayout) 与 ladderIdx 同源,不再强拉回旧默认
                             com.galleryai.ui.settings.BottomBarPrefs.setDefaultLayout(
                                 context, ladderIdx,
                             )
@@ -1055,7 +1064,6 @@ fun PhotosScreen(
                                 }
                             }
                             androidx.compose.runtime.withFrameNanos { }
-                            // 变密 = 从略小落位;变疏 = 从略大落位(与 alpha 同一次重绘,几乎无额外成本)
                             gridZoom.snapTo(if (denser) 0.96f else 1.04f)
                             launch {
                                 gridZoom.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
@@ -1141,12 +1149,11 @@ fun PhotosScreen(
                                     Modifier
                                 }
                             ),
-                        // 顶部留出顶栏高度:内容延伸到顶栏之下(滚入被渐变模糊,
-                        // iOS 式);多选模式顶栏不占位,不留白
+                        // 顶部留出参考图式大标题 + 副标题高度;下划后标题上移隐藏,左侧浮现时间胶囊
                         contentPadding = PaddingValues(
                             start = PAGE_INSET,
                             end = PAGE_INSET,
-                            top = if (viewModel.selectionMode) 0.dp else statusBarTop + 66.dp,
+                            top = if (viewModel.selectionMode) 0.dp else statusBarTop + 114.dp,
                             bottom = 24.dp + extraBottomPadding,
                         ),
                     ) {
@@ -1189,31 +1196,13 @@ fun PhotosScreen(
                                 paged ?: dayMeta.getOrNull(idx)
                             }
                             if (chunk == null) {
-                                // 等高占位:高度 = 该块加载后的真实像素高(computeChunkHeightsPx),
-                                // 使 Paging 翻页时 LazyGrid 无需重测量滚动位置
-                                // → 根治"整屏空白"。骨架条仍画一个日期胶囊位,
-                                // 视觉上不突兀(该天首块才带标签,此处无法确定,
-                                // 故只在首块高度含日期头时留白;其余按行高纯色)。
                                 val hPx = chunkHeightsPx.getOrElse(idx) { 0f }
                                 val hDp = with(gridDensity) { hPx.toDp() }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(if (hDp > 0.dp) hDp else 60.dp)
-                                        .padding(start = CHUNK_EDGE_PAD, top = 4.dp, bottom = 8.dp),
-                                ) {
-                                    // 骨架条对齐日期头的"纯文字"形态(高 14dp 的圆角细条),
-                                    // 不再画胶囊——加载完成的块已经不用胶囊了
-                                    Box(
-                                        modifier = Modifier
-                                            .width(56.dp)
-                                            .height(14.dp)
-                                            .background(
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                                RoundedCornerShape(7.dp),
-                                            ),
-                                    )
-                                }
+                                        .height(if (hDp > 0.dp) hDp else 60.dp),
+                                )
                             } else {
                                 ChunkSection(
                                     chunk = chunk,
@@ -1256,28 +1245,6 @@ fun PhotosScreen(
                                         }
                                     },
                                     onOpenViewer = { u, b ->
-                                        openingUri = u
-                                        // 背景推离:与卡片飞行同时段(300ms/OPPO Open),
-                                        // 让"卡片放大"读起来是整体容器在动,而不是图片自己飞。
-                                        // 11-02 加大:0.97/0.55 真机反馈"没感觉",改 0.94/0.42
-                                        scope.launch {
-                                            launch {
-                                                openZoom.animateTo(
-                                                    0.94f,
-                                                    tween(300, easing = OppoInterpolators.Open),
-                                                )
-                                            }
-                                            launch {
-                                                openDim.animateTo(
-                                                    0.42f,
-                                                    tween(300, easing = OppoInterpolators.Open),
-                                                )
-                                            }
-                                        }
-                                        scope.launch {
-                                            delay(700)
-                                            if (openingUri == u) openingUri = null
-                                        }
                                         onOpenViewer(u, b)
                                     },
                                 )
@@ -1296,6 +1263,90 @@ fun PhotosScreen(
                             }
                         }
                     }
+
+                    // 顶部未下滑时呈现「照片 + 今日/数量」大标题区(随首段滚动平滑上移淡出)
+                    if (!viewModel.selectionMode && collapseFraction < 0.99f) {
+                        val apple = com.galleryai.ui.theme.AppleTheme.colors
+                        val ladderLabels = remember { listOf("自适应拼贴", "3 列网格", "4 列网格") }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationY = -headerCollapsePx
+                                    alpha = (1f - collapseFraction * 1.45f).coerceIn(0f, 1f)
+                                }
+                                .padding(
+                                    top = statusBarTop + 44.dp,
+                                    start = CHUNK_EDGE_PAD,
+                                    end = CHUNK_EDGE_PAD,
+                                ),
+                        ) {
+                            Text(
+                                text = "照片",
+                                fontSize = 32.sp,
+                                lineHeight = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.6).sp,
+                                color = apple.label,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val datePart = currentDateLabel.ifBlank { "全部照片" }
+                                val countPart = if (media.isNotEmpty()) "${media.size} 张影像" else "本地图库"
+                                Text(
+                                    text = "$datePart  |  $countPart",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = apple.secondaryLabel,
+                                    maxLines = 1,
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                Text(
+                                    text = "· ${ladderLabels[ladderIdx.coerceIn(0, 2)]}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = apple.tertiaryLabel,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val nextDenser = ladderIdx < PHOTO_LAYOUT_LADDER.lastIndex
+                                            if (nextDenser) {
+                                                onPinch(true)
+                                            } else {
+                                                lastSwitchElapsed = SystemClock.elapsedRealtime()
+                                                pendingAnchor = viewModel.dayGroups.value
+                                                    .getOrNull(gridState.firstVisibleItemIndex)
+                                                    ?.items?.firstOrNull()?.uri?.toString()
+                                                scope.launch {
+                                                    gridAlpha.animateTo(0.06f, tween(70, easing = LinearEasing))
+                                                    ladderIdx = 0
+                                                    com.galleryai.ui.settings.BottomBarPrefs.setDefaultLayout(context, 0)
+                                                    onLadderChanged(0)
+                                                    if (pendingAnchor != null) {
+                                                        kotlinx.coroutines.withTimeoutOrNull(320) {
+                                                            androidx.compose.runtime.snapshotFlow { pendingAnchor }
+                                                                .first { it == null }
+                                                        }
+                                                    }
+                                                    androidx.compose.runtime.withFrameNanos { }
+                                                    gridZoom.snapTo(1.04f)
+                                                    launch { gridZoom.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+                                                    gridAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+
                     // 侧边快滚拖动条(静止隐藏,滚动/按压出现)。
                     // 时间线几何换算(小米 TimelineCluster 移植):每块按真实像素高
                     // (日期头+行数×行高)加权,拇指位置与拖动落点双向换算,拖哪指哪。
@@ -1364,7 +1415,8 @@ fun PhotosScreen(
                         onDraggingChange = { barDragging = it },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(top = statusBarTop),
+                            // 严格错开顶部 48dp 设置圆钮区域及底部玻璃栏,杜绝重合抢触
+                            .padding(top = statusBarTop + 62.dp, bottom = extraBottomPadding + 14.dp),
                     )
 
                     // 上滑(向回翻)时出现的"回到顶部":按钮本体已搬到 MainScreen 的
@@ -1403,28 +1455,29 @@ fun PhotosScreen(
                 // 多选操作(分享/收藏/删除)已上移到底栏:标准底栏槽位与
                 // 悬浮玻璃底栏由 MainScreen 统一承载,带切换动画
             }
-        }
         // 顶栏 overlay(最后绘制=最上层,且位于 gridBackdrop 之外):
         // 静止时零色差纯白,内容滚入顶栏下方时开启真高斯模糊毛玻璃 + 细光边
         if (!viewModel.selectionMode) {
-            TitleBarOverlay(
-                titleProgress = {
-                    titleProgressFn().coerceIn(0f, 1f)
-                },
+            StickyPhotoTopBar(
+                dateLabel = currentDateLabel,
+                showDateCapsule = headerCollapseFraction >= 0.52f,
                 statusBarTop = statusBarTop,
-                scrolled = isGridScrolled,
+                scrolled = headerCollapseFraction >= 0.35f || isGridScrolled,
                 backdrop = gridBackdrop,
                 blurEnabled = titleBlur,
+                onJumpTop = jumpTopAction,
                 onOpenSettings = onOpenSettings,
             )
         }
         // 底部渐进模糊:内容沉到悬浮底栏下方时逐级加糊,避免底栏上沿出现硬切线。
         // 与顶栏同一套 gridBackdrop 采样,不加额外采集层。
-        if (!viewModel.selectionMode) {
+        // 自适应握持开着时底栏可能滑到侧边,底部这一条模糊带就对不上了,所以关掉。
+        if (!viewModel.selectionMode && !adaptiveGrip && bottomFade) {
             BottomProgressiveBlur(
                 backdrop = gridBackdrop,
                 tint = MaterialTheme.colorScheme.background,
             )
+        }
         }
         }
         }
@@ -1504,169 +1557,106 @@ private fun PermissionPrompt(gate: MediaPermissionGate) {
 
 
 /**
- * 顶栏 overlay(真毛玻璃吸顶栏):
- * - 静止在页面顶部([scrolled] = false):保持 `background` 纯白零色差、零模糊开销;
- * - 内容滚入顶栏下方([scrolled] = true 且 [blurEnabled] = true):
- *   通过独立 `gridBackdrop` 采样下方网格,叠加 `blur(18dp)` + 半透面层 + 底部 0.5dp
- *   微高光分隔边,产生真实的浮层空间感。因为 `TitleBarOverlay` 位于 `gridBackdrop`
- *   采集容器之外,不会触发 RenderNode 自我递归。
+ * 贴顶悬浮控制栏：
+ * - 处于页面顶部时左侧保持空白（让位于下方展开的「照片 + 今日/数量」大标题），仅右上角显示「设置」按钮；
+ * - 向下滑动越过标题区后，左侧平滑浮现液态玻璃时间胶囊（实时随当前照片日期变化，点击返回顶部）；
+ * - 内容滚入顶部下方时叠加轻柔状态栏保护渐变，右上「设置」始终与右侧拖动条错开。
  */
 @Composable
-private fun TitleBarOverlay(
-    /** 滚动收缩进度 0..1:由调用方提供 lambda,在 graphicsLayer 内逐帧求值。 */
-    titleProgress: () -> Float,
+private fun StickyPhotoTopBar(
+    dateLabel: String,
+    showDateCapsule: Boolean,
     statusBarTop: Dp,
     scrolled: Boolean,
     backdrop: com.kyant.backdrop.Backdrop?,
     blurEnabled: Boolean,
+    onJumpTop: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val barTint = MaterialTheme.colorScheme.background
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val barH = 66.dp
-    val headerTotalH = statusBarTop + barH
-    val fadeH = if (blurEnabled && !scrolled) 38.dp else if (blurEnabled) 16.dp else 0.dp
-    val settingsInteraction = remember { MutableInteractionSource() }
-    val settingsPressed by settingsInteraction.collectIsPressedAsState()
-    val settingsScale by animateFloatAsState(
-        targetValue = if (settingsPressed) 0.90f else 1f,
-        animationSpec = com.galleryai.ui.theme.MotionSpec.springSnappy(),
-        label = "settingsBtnScale",
+    val apple = com.galleryai.ui.theme.AppleTheme.colors
+    val glassBackdrop = if (blurEnabled) backdrop else null
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (scrolled) 1f else 0f,
+        animationSpec = tween(220),
+        label = "photoTopScrimAlpha",
     )
 
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(headerTotalH + fadeH),
-    ) {
-        if (blurEnabled && scrolled && backdrop != null) {
-            // 滚动态:毛玻璃覆盖状态栏至顶栏底沿,状态栏与标题区浑然一体;
-            // 显式关闭 shadow/highlight/innerShadow,避免默认灰影把顶栏压暗
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (scrimAlpha > 0.01f) {
             Box(
-                Modifier
+                modifier = Modifier
                     .fillMaxWidth()
-                    .height(headerTotalH)
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { RectangleShape },
-                        effects = {
-                            blur(16.dp.toPx())
-                        },
-                        highlight = null,
-                        shadow = null,
-                        innerShadow = null,
-                        onDrawSurface = {
-                            drawRect(
-                                Brush.verticalGradient(
-                                    0f to barTint.copy(alpha = 0.94f),
-                                    0.45f to barTint.copy(alpha = 0.89f),
-                                    1f to barTint.copy(alpha = 0.84f),
-                                ),
-                            )
-                        },
-                    )
-                    .align(Alignment.TopCenter),
-            )
-            // 极淡玻璃底边(0.5dp,5% 透明度):轻度界定顶栏层次而不形成黑线
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = headerTotalH - 0.5.dp)
-                    .height(0.5.dp)
-                    .background(onSurface.copy(alpha = 0.05f)),
-            )
-            // 顶栏下方柔化羽化带:消除玻璃硬边
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = headerTotalH)
-                    .height(fadeH)
+                    .height(statusBarTop + 56.dp)
                     .background(
                         Brush.verticalGradient(
-                            0f to barTint.copy(alpha = 0.22f),
-                            1f to Color.Transparent,
+                            0.0f to apple.background.copy(alpha = 0.78f * scrimAlpha),
+                            0.55f to apple.background.copy(alpha = 0.34f * scrimAlpha),
+                            1.0f to Color.Transparent,
                         ),
                     ),
-            )
-        } else if (blurEnabled) {
-            // 静止顶部态:0 级色差纯白平滑过渡
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to barTint,
-                                0.55f to barTint,
-                                0.74f to barTint.copy(alpha = 0.90f),
-                                0.88f to barTint.copy(alpha = 0.52f),
-                                1.00f to barTint.copy(alpha = 0f),
-                            ),
-                        ),
-                    ),
-            )
-        } else {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(headerTotalH)
-                    .background(barTint),
             )
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = statusBarTop, end = PAGE_INSET)
-                .height(barH),
+                .padding(top = statusBarTop + 4.dp, start = 14.dp, end = 14.dp)
+                .height(44.dp),
         ) {
-            Text(
-                "照片",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = PAGE_INSET, end = PAGE_INSET)
-                    .graphicsLayer {
-                        val s = 1f - 0.375f * titleProgress().coerceIn(0f, 1f)
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                    },
-            )
-            // 设置按钮:精致微胶囊容器 + 弹性按压
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(38.dp)
-                    .graphicsLayer {
-                        scaleX = settingsScale
-                        scaleY = settingsScale
+            AnimatedVisibility(
+                visible = showDateCapsule && dateLabel.isNotBlank(),
+                enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.88f, animationSpec = tween(220)) +
+                    slideInVertically(tween(200)) { -it / 3 },
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.90f, animationSpec = tween(140)),
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(36.dp)
+                        .then(
+                            com.galleryai.ui.components.appleGlassModifier(
+                                backdrop = glassBackdrop,
+                                shape = com.kyant.shapes.Capsule(),
+                                shadowRadius = 10.dp,
+                            ),
+                        )
+                        .clip(com.kyant.shapes.Capsule())
+                        .clickable(onClick = onJumpTop)
+                        .padding(horizontal = 15.dp),
+                ) {
+                    AnimatedContent(
+                        targetState = dateLabel,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 }) togetherWith
+                                (fadeOut(tween(120)) + slideOutVertically(tween(120)) { -it / 3 })
+                        },
+                        label = "stickyPhotoDateLabel",
+                    ) { label ->
+                        Text(
+                            text = label,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                            color = apple.label,
+                            maxLines = 1,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        )
                     }
-                    .clip(CircleShape)
-                    .background(
-                        MaterialTheme.colorScheme.surfaceContainer.copy(
-                            alpha = if (scrolled) 0.85f else 0.65f,
-                        ),
-                        CircleShape,
-                    )
-                    .border(
-                        width = 0.7.dp,
-                        color = onSurface.copy(alpha = 0.09f),
-                        shape = CircleShape,
-                    )
-                    .clickable(
-                        interactionSource = settingsInteraction,
-                        indication = null,
-                        onClick = onOpenSettings,
-                    ),
+                }
+            }
+
+            com.galleryai.ui.components.AppleGlassCircleButton(
+                onClick = onOpenSettings,
+                backdrop = glassBackdrop,
+                visualSize = 36.dp,
+                modifier = Modifier.align(Alignment.CenterEnd),
             ) {
                 Icon(
-                    MiTune,
+                    imageVector = Icons.Rounded.Settings,
                     contentDescription = "设置",
-                    tint = onSurface,
-                    modifier = Modifier.size(20.dp),
+                    tint = apple.label,
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
@@ -1692,25 +1682,25 @@ private fun BottomProgressiveBlur(
     backdrop: com.kyant.backdrop.Backdrop?,
     tint: Color,
     modifier: Modifier = Modifier,
-    height: Dp = 168.dp,
+    height: Dp = 88.dp,
 ) {
     if (backdrop == null) return
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        // 轻糊层：覆盖整个过渡带，靠渐变从 0 抹到 1
+        // 轻糊层：覆盖悬浮底栏上方一小段，保留照片主体与色彩透出，支撑真玻璃折射质感
         BlurBand(
             backdrop = backdrop,
             tint = tint,
-            tintAlpha = 0.10f,
-            radius = 10.dp,
+            tintAlpha = 0.02f,
+            radius = 6.dp,
             modifier = Modifier.fillMaxWidth().height(height),
         )
-        // 重糊层：只盖底部 60%，半径更大，让靠近底栏的一截彻底化开
+        // 重糊层：仅贴底部 52%，低泛白遮蔽，让底栏背后照片色彩可自然折射透光
         BlurBand(
             backdrop = backdrop,
             tint = tint,
-            tintAlpha = 0.34f,
-            radius = 26.dp,
-            modifier = Modifier.fillMaxWidth().height(height * 0.60f),
+            tintAlpha = 0.06f,
+            radius = 16.dp,
+            modifier = Modifier.fillMaxWidth().height(height * 0.52f),
         )
     }
 }

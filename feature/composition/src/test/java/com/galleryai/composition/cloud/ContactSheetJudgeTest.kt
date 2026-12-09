@@ -91,4 +91,48 @@ class ContactSheetJudgeTest {
         assertEquals(ProposalSource.CLOUD_CONTACT_SHEET, updatedSuggestions[0].proposalSource)
         assertTrue(updatedSuggestions[0].advice.first().contains("B 方案主体视线留白更自然"))
     }
+
+    @Test
+    fun keepOriginalDoesNotEraseDetectedStraightenHintAndCachedJsonReplays() {
+        val proposal = CropProposal(
+            id = "A",
+            intent = CompositionIntent.REFINE,
+            rotationDegrees = -2.4f,
+            normalizedRect = NormalizedRect(0.02f, 0.02f, 0.98f, 0.98f),
+            aspectLabel = "4:3",
+            score = 0.75f,
+            gainOverOriginal = 0.01f,
+            overallScore = 72,
+            source = ProposalSource.LOCAL_ENGINE,
+            shortReason = "local",
+        )
+        val sug = CropSuggestion(
+            cropRect = RectF(0.02f, 0.02f, 0.98f, 0.98f),
+            nimaScore = 6.5f,
+            compositionScore = CompositionScore(),
+            aspectLabel = "4:3",
+            advice = listOf("local"),
+            overallScore = 72,
+            rotationDegrees = -2.4f,
+            intent = CompositionIntent.REFINE,
+        )
+        val localResult = CompositionResult(
+            shouldKeepOriginal = false,
+            straightenOnlyDegrees = -2.4f,
+            proposals = listOf(proposal),
+        )
+        val rawJson = """
+            {
+              "keep_original": true,
+              "best_id": "A",
+              "eliminated": {},
+              "summary": "原构图无需大幅裁剪"
+            }
+        """.trimIndent()
+        val replayed = ContactSheetJudge.applyCachedJudgment(localResult, listOf(sug), rawJson)
+        assertNotNull(replayed)
+        assertFalse(replayed!!.first.shouldKeepOriginal)
+        assertEquals(-2.4f, replayed.first.straightenOnlyDegrees!!, 0.01f)
+        assertTrue(replayed.first.cloudEnhanced)
+    }
 }

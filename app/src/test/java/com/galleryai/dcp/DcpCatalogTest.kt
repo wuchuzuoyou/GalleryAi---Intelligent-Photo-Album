@@ -80,6 +80,10 @@ class DcpCatalogTest {
         assertEquals("Xiaomi 17 Ultra", label17)
         assertFalse("17 Ultra 不是 profile 来源机身", src17)
 
+        val (label17Code, src17Code) = DcpCatalog.bodyInfo("Xiaomi", "25128PNA1C-Xiaomi-Xiaomi")
+        assertEquals("Xiaomi 17 Ultra", label17Code)
+        assertFalse("17 Ultra 内部型号代码同样识别为 Xiaomi 17 Ultra", src17Code)
+
         // 13 Ultra（基准图里的 2304FPN6DC 就是它的内部代号）：代号不猜 → 认不出但不阻断
         val (label13Code, _) = DcpCatalog.bodyInfo("Xiaomi", "2304FPN6DC")
         assertNull("其它机型的内部代号不做猜测", label13Code)

@@ -8,23 +8,28 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.galleryai.data.MediaRepository
-import com.galleryai.data.MediaType
 import com.galleryai.data.MediaStoreScanner.MediaItem
+import com.galleryai.data.MediaType
 import com.galleryai.data.db.LabelCount
 import com.galleryai.data.db.LabelDao
+import com.galleryai.data.db.MediaIndexDao
 import com.galleryai.data.db.OcrDao
+import com.galleryai.data.db.OcrFtsDao
+import com.galleryai.data.db.OcrTextEntity
 import com.galleryai.data.db.SearchHistoryDao
 import com.galleryai.data.db.SearchHistoryEntity
 import com.galleryai.data.ocr.OcrIndexer
 import com.galleryai.data.ocr.OcrStatus
+import com.galleryai.data.search.SearchFacet
+import com.galleryai.data.search.SearchQueryParser
+import com.galleryai.data.search.SearchSynonyms
+import com.galleryai.data.search.SearchTokenizer
 import com.galleryai.data.tagging.LabelingProgress
 import com.galleryai.data.tagging.LabelingStatus
-import com.galleryai.ui.search.TimeQuery
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,22 +42,24 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import javax.inject.Inject
 
-/** 单条命中([note] 为 OCR 命中片段等附加说明)。 */
+/** 单条命中([note] 为 OCR 命中片段 / EXIF 参数 / 语义标签等附加说明)。 */
 data class SearchHit(val item: MediaItem, val note: String? = null)
 
-/** 分区结果(对齐小米 SectionedResultProcessor 的"按源分区"展示)。 */
+/** 分区结果(多条件组合为统一排序分区;单词查询按最高置信度主源去重分区)。 */
 data class SearchSection(val id: String, val title: String, val hits: List<SearchHit>)
 
 /**
- * 本地搜索——小米相册"多源搜索框架"的等价简化实现:
- * 一次查询**并发发往多个检索源**,各源独立出结果,再按分区合并展示。
+ * 深度重构后的端侧多维检索引擎：
  *
- * 源(按展示优先级):
- * 1. 照片里的文字(OCR 全文,端侧识别 + Room 检索)   ← 小米 Lucene+OCR 方案的等价物
- * 2. 时间(自然语言时间表达:去年/上个月/3月/2024年,含"08-12"这类日期串)
- * 3. 相册名 · 4. 文件名 · 5. 照片内容(ML Kit 语义标签) · 6. 类型(视频/照片)
- *
- * 时间表达可与其它词组合("去年 海边"):时间词剥离后,剩余词继续走其它源。
+ * 1. **阶段式硬过滤**：优先剥离自然语言时间范围（去年/上个月/近7天/近30天/具体月份）与结构化分面
+ *    （RAW / UltraRAW / 收藏 / 视频 / 照片），大幅缩小候选集合；
+ * 2. **多词严格交集 (AND)**：剩余自由词逐词并发检索，各词必须同时命中至少一个源，解决旧版
+ *    "多词只会各自独立出结果、无法交叉筛选" 的问题；
+ * 3. **FTS4 中文分词 + 同义词扩展 + EXIF**：
+ *    - OCR 走 `ocr_fts` CJK Unigram/Bigram 倒排索引 + 词频摘要；
+ *    - 语义标签走中英文同义词扩展 (`SearchSynonyms`)；
+ *    - 摄影参数支持焦段 (`23mm`/`35mm`/`85mm`)、光圈 (`f/1.8`)、机型、ISO、`RAW`/`UltraRAW`；
+ * 4. **相关度打分 + 跨源去重**：每张照片仅在最高置信度主源出现一次，数量统计准确不重样。
  */
 @HiltViewModel
 class SearchViewModel @Inject constructor(
@@ -60,18 +67,22 @@ class SearchViewModel @Inject constructor(
     private val labelDao: LabelDao,
     private val historyDao: SearchHistoryDao,
     private val ocrDao: OcrDao,
+    private val ocrFtsDao: OcrFtsDao,
+    private val mediaIndexDao: MediaIndexDao,
     labelingProgress: LabelingProgress,
-    private val ocrIndexer: OcrIndexer,
+    ocrIndexer: OcrIndexer,
 ) : ViewModel() {
 
     var query by mutableStateOf("")
         private set
     var sections by mutableStateOf<List<SearchSection>>(emptyList())
         private set
+    var suggestions by mutableStateOf<List<String>>(emptyList())
+        private set
     var searching by mutableStateOf(false)
         private set
 
-    /** 结果类型过滤:null = 全部,否则仅显示照片/视频(叠加在各分区内)。 */
+    /** 结果类型过滤:null = 全部,否则仅显示照片/视频。 */
     var resultFilter by mutableStateOf<MediaType?>(null)
         private set
 
@@ -79,70 +90,61 @@ class SearchViewModel @Inject constructor(
         resultFilter = type
     }
 
-    /** 命中总数(所有分区,应用类型过滤后)。 */
     val resultCount: Int
         get() = sections.sumOf { sec ->
             if (resultFilter == null) sec.hits.size
             else sec.hits.count { it.item.mediaType == resultFilter }
         }
 
-    /** 高频标签 chips(中英文+数量),按使用量排序。 */
     val topLabels: StateFlow<List<LabelCount>> = labelDao.topLabels(40)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 最近搜索(搜索日志),按时间倒序。 */
     val recentSearches: StateFlow<List<String>> = historyDao.recent(12)
         .map { list -> list.map { it.query } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 后台打标进度(索引未完成时提示搜索结果不完整)。 */
     val labelingStatus: StateFlow<LabelingStatus> = labelingProgress.status
-
-    /** OCR 文字索引进度("照片里的文字"可搜范围)。 */
     val ocrStatus: StateFlow<OcrStatus> = ocrIndexer.status
 
-    /** 语义索引覆盖:已打标 / 已 OCR / 总数。 */
     var indexedCount by mutableIntStateOf(0)
         private set
     var ocrCount by mutableIntStateOf(0)
         private set
+    var exifCount by mutableIntStateOf(0)
+        private set
     var totalCount by mutableIntStateOf(0)
         private set
 
-    /** 引导词(小米 GuideWord 思路):按当前时间动态生成 + 相册名 + 高频标签。 */
     val guideWords: StateFlow<List<String>> =
         combine(topLabels, repository.media) { labels, media ->
             val now = LocalDate.now()
-            val timeWords = buildList {
-                add("${now.year}年")
-                add("${now.year - 1}年")
-                add("上个月")
-                add("${now.monthValue}月")
-            }
+            val timeWords = listOf(
+                "近7天",
+                "近30天",
+                "${now.year}年",
+                "上个月",
+                "UltraRAW",
+            )
             val albumWords = media.map { it.bucketName }
                 .filter { it.isNotBlank() }
                 .distinct()
-                .take(6)
-            val labelWords = labels.take(8).map { if (it.labelZh.isNotBlank()) it.labelZh else it.label }
+                .take(5)
+            val labelWords = labels.take(6).map { if (it.labelZh.isNotBlank()) it.labelZh else it.label }
             (timeWords + albumWords + labelWords).distinct().take(16)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var searchJob: Job? = null
 
     init {
-        // 打标批次结束后刷新索引计数
         viewModelScope.launch {
-            labelingStatus.collect { if (!it.running) refreshCounts() }
+            labelingStatus.collect { refreshCounts() }
         }
         viewModelScope.launch {
-            ocrStatus.collect { refreshOcrCount() }
+            ocrStatus.collect { refreshCounts() }
         }
-        // OCR 索引:媒体就绪即增量启动(跳过已索引;新照片自动补)
         viewModelScope.launch {
             repository.media.collect { media ->
-                if (media.isNotEmpty()) {
-                    ocrIndexer.start(viewModelScope, media.map { it.uri.toString() })
-                }
+                if (media.isNotEmpty()) refreshCounts()
             }
         }
     }
@@ -151,6 +153,7 @@ class SearchViewModel @Inject constructor(
         query = newQuery
         searchJob?.cancel()
         resultFilter = null
+        updateSuggestions(newQuery)
         if (newQuery.isBlank()) {
             sections = emptyList()
             searching = false
@@ -160,11 +163,14 @@ class SearchViewModel @Inject constructor(
         searchJob = viewModelScope.launch {
             searching = true
             delay(DEBOUNCE_MS)
-            sections = runSearch(newQuery.trim())
+            val trimmed = newQuery.trim()
+            sections = runSearch(trimmed)
             searching = false
-            recordSearch(newQuery.trim())
+            recordSearch(trimmed)
         }
     }
+
+    fun onSuggestionClick(suggestion: String) = onQueryChange(suggestion)
 
     fun onLabelChipClick(chip: LabelCount) {
         val keyword = if (chip.labelZh != chip.label) chip.labelZh else chip.label
@@ -181,7 +187,11 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) { historyDao.clearAll() }
     }
 
-    /** 写入搜索日志:同词先删再插(置顶),保留最近 30 条。 */
+    /** 立即唤醒后台增量补全（AI 识图 + EXIF + OCR），不再仅限夜间充电idle。 */
+    fun triggerImmediateIndex() {
+        repository.triggerImmediateIndexing()
+    }
+
     private fun recordSearch(q: String) {
         if (q.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -193,110 +203,312 @@ class SearchViewModel @Inject constructor(
 
     private fun refreshCounts() {
         viewModelScope.launch(Dispatchers.IO) {
-            val labeled = labelDao.distinctLabeledCount()
-            val total = repository.media.value.count { it.mediaType == MediaType.IMAGE }
-            indexedCount = labeled
-            totalCount = total
+            runCatching {
+                val total = repository.media.value.count { it.mediaType == MediaType.IMAGE }
+                val labelDone = maxOf(mediaIndexDao.labelDoneCount(), labelDao.distinctLabeledCount())
+                val ocrDone = maxOf(mediaIndexDao.ocrDoneCount(), ocrDao.indexedCount())
+                val exifDone = mediaIndexDao.exifDoneCount()
+                totalCount = total
+                indexedCount = labelDone.coerceAtMost(total)
+                ocrCount = ocrDone.coerceAtMost(total)
+                exifCount = exifDone.coerceAtMost(total)
+            }
         }
     }
 
-    private fun refreshOcrCount() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { ocrCount = ocrDao.indexedCount() }
+    /** 实时输入联想：围绕末尾输入词推荐标签 / 相册 / 时间表达式 / 焦段 / 分面过滤词。 */
+    private fun updateSuggestions(rawInput: String) {
+        if (rawInput.isBlank()) {
+            suggestions = emptyList()
+            return
         }
+        val trailingSpace = rawInput.last().isWhitespace()
+        val trimmed = rawInput.trim()
+        val parts = trimmed.split(Regex("\\s+"))
+        val prefix = if (trailingSpace) "$trimmed " else if (parts.size > 1) parts.dropLast(1).joinToString(" ") + " " else ""
+        val activeToken = if (trailingSpace) "" else parts.last()
+
+        val albumNames = repository.media.value.asSequence().map { it.bucketName }.filter { it.isNotBlank() }.distinct().take(12).toList()
+        val labelWords = topLabels.value.take(18).map { if (it.labelZh.isNotBlank()) it.labelZh else it.label }
+        val basePool = (listOf(
+            "近7天", "近30天", "上个月", "去年", "RAW", "UltraRAW", "收藏", "视频",
+            "14mm", "23mm", "35mm", "50mm", "85mm",
+        ) + labelWords + albumNames + recentSearches.value).distinct()
+
+        val usedLower = parts.mapTo(HashSet()) { it.lowercase() }
+        suggestions = basePool
+            .asSequence()
+            .filter { cand ->
+                cand.lowercase() !in usedLower &&
+                    (activeToken.isEmpty() || cand.contains(activeToken, ignoreCase = true))
+            }
+            .map { cand -> "$prefix$cand".trim() }
+            .filter { !it.equals(trimmed, ignoreCase = true) }
+            .distinct()
+            .take(8)
+            .toList()
     }
 
-    // ───────────────────────── 多源并发检索 ─────────────────────────
+    // ───────────────────────── 检索引擎 ─────────────────────────
 
-    private suspend fun runSearch(rawQ: String): List<SearchSection> {
+    private enum class MatchSource(val id: String, val sectionTitle: String, val priority: Int) {
+        OCR("ocr", "照片里的文字", 0),
+        EXIF("exif", "拍摄参数 (EXIF)", 1),
+        ALBUM("album", "相册匹配", 2),
+        LABEL("label", "画面内容", 3),
+        DATE("time", "日期记录", 4),
+        FILE("file", "文件名", 5),
+    }
+
+    private data class TermHit(
+        val score: Float,
+        val source: MatchSource,
+        val note: String?,
+    )
+
+    private suspend fun runSearch(rawQ: String): List<SearchSection> = withContext(Dispatchers.IO) {
         val media = repository.media.value
-        if (media.isEmpty()) return emptyList()
-        // 中文输入法常输出全角符号,归一化为半角后再匹配
-        val q = rawQ.replace('－', '-').replace('．', '.').replace('／', '/')
-        val time = TimeQuery.parse(q)
-        // 时间词剥离后的剩余查询词("去年 海边" → "海边");纯时间查询则其它源不参与
-        val textQ = time?.rest?.takeIf { it.isNotBlank() }
+        if (media.isEmpty()) return@withContext emptyList()
 
-        return coroutineScope {
-            val jobs = buildList {
-                add(async { ocrSection(media, textQ) })
-                add(async { timeSection(media, q, time) })
-                if (textQ != null) {
-                    add(async { albumSection(media, textQ) })
-                    add(async { fileNameSection(media, textQ) })
-                    add(async { labelSection(media, textQ) })
-                    add(async { typeSection(media, textQ) })
+        val parsed = SearchQueryParser.parse(rawQ)
+        val needExifStateMap = SearchFacet.RAW in parsed.facets || SearchFacet.ULTRA_RAW in parsed.facets
+        val exifMap = if (needExifStateMap) {
+            mediaIndexDao.allStates().associateBy { it.mediaUri }
+        } else {
+            emptyMap()
+        }
+        val favorites = if (SearchFacet.FAVORITES in parsed.facets) repository.favoriteIds.value else emptySet()
+
+        // 1) 硬过滤阶段：时间窗 + 结构化分面
+        val candidates = media.filter { item ->
+            val tsMs = item.sortTs * 1000
+            if (parsed.timeRange != null && (tsMs < parsed.timeRange.startMs || tsMs >= parsed.timeRange.endMs)) {
+                return@filter false
+            }
+            val uriStr = item.uri.toString()
+            for (facet in parsed.facets) {
+                val ok = when (facet) {
+                    SearchFacet.VIDEO -> item.mediaType == MediaType.VIDEO
+                    SearchFacet.IMAGE -> item.mediaType == MediaType.IMAGE
+                    SearchFacet.FAVORITES -> uriStr in favorites
+                    SearchFacet.RAW -> (exifMap[uriStr]?.isRaw == 1) || item.displayName.endsWith(".dng", ignoreCase = true)
+                    SearchFacet.ULTRA_RAW -> exifMap[uriStr]?.isUltraRaw == 1
+                }
+                if (!ok) return@filter false
+            }
+            true
+        }
+
+        if (candidates.isEmpty()) return@withContext emptyList()
+
+        // 2) 纯时间/纯分面查询（无剩余自由词）
+        if (parsed.freeTerms.isEmpty()) {
+            val parts = buildList {
+                parsed.timeRange?.let { add(it.label) }
+                parsed.facets.forEach { f ->
+                    add(
+                        when (f) {
+                            SearchFacet.RAW -> "RAW"
+                            SearchFacet.ULTRA_RAW -> "UltraRAW"
+                            SearchFacet.VIDEO -> "视频"
+                            SearchFacet.IMAGE -> "照片"
+                            SearchFacet.FAVORITES -> "我的收藏"
+                        },
+                    )
                 }
             }
-            jobs.awaitAll().filter { it.hits.isNotEmpty() }
+            if (parts.isEmpty()) return@withContext emptyList()
+            val hits = candidates.map { item ->
+                val state = exifMap[item.uri.toString()]
+                val badge = if (state != null && state.focalLengthMm.isNotBlank()) {
+                    listOf(state.cameraModel, state.focalLengthMm, state.aperture).filter { it.isNotBlank() }.take(2).joinToString(" · ")
+                } else null
+                SearchHit(item, note = badge)
+            }
+            return@withContext listOf(SearchSection("filtered", parts.joinToString(" · "), hits))
         }
-    }
 
-    /** 源 1:OCR 全文(命中数排序,附命中片段)。 */
-    private suspend fun ocrSection(media: List<MediaItem>, textQ: String?): SearchSection {
-        val id = "ocr"
-        if (textQ == null) return SearchSection(id, "照片里的文字", emptyList())
-        val hits = withContext(Dispatchers.IO) { ocrDao.search(textQ) }
-        if (hits.isEmpty()) return SearchSection(id, "照片里的文字", emptyList())
-        val byUri = media.associateBy { it.uri.toString() }
-        val scored = hits.mapNotNull { row ->
-            val item = byUri[row.mediaUri] ?: return@mapNotNull null
-            val count = countOccurrences(row.text, textQ)
-            Triple(item, snippet(row.text, textQ), count)
-        }.sortedByDescending { it.third }
-        return SearchSection(id, "照片里的文字", scored.map { SearchHit(it.first, it.second) })
-    }
+        val candidateByUri = candidates.associateBy { it.uri.toString() }
+        val dateKeys = dateKeysFor(candidates)
 
-    /** 源 2:时间——自然语言时间表达优先,其次"08-12"这类日期串匹配。 */
-    private suspend fun timeSection(
-        media: List<MediaItem>,
-        q: String,
-        time: TimeQuery.TimeRange?,
-    ): SearchSection {
-        val id = "time"
-        val hits = if (time != null) {
-            media.filter { it.sortTs * 1000 >= time.startMs && it.sortTs * 1000 < time.endMs }
-                .map { SearchHit(it) }
-        } else {
-            val dateKeys = dateKeysFor(media)
-            media.filter { dateKeys[it.uri]?.any { k -> k.contains(q) } == true }
-                .map { SearchHit(it) }
+        // 3) 多词独立召回再严格交集 (AND)
+        val perTermResults: List<Map<String, TermHit>> = parsed.freeTerms.map { term ->
+            searchSingleTerm(term, candidates, candidateByUri, dateKeys)
         }
-        val title = time?.label ?: "日期"
-        return SearchSection(id, title, hits)
-    }
 
-    /** 源 3:相册名。 */
-    private suspend fun albumSection(media: List<MediaItem>, q: String): SearchSection {
-        val hits = media.filter { it.bucketName.contains(q, ignoreCase = true) }.map { SearchHit(it) }
-        return SearchSection("album", "相册 · $q", hits)
-    }
-
-    /** 源 4:文件名。 */
-    private suspend fun fileNameSection(media: List<MediaItem>, q: String): SearchSection {
-        val hits = media.filter { it.displayName.contains(q, ignoreCase = true) }.map { SearchHit(it) }
-        return SearchSection("file", "文件名 · $q", hits)
-    }
-
-    /** 源 5:ML Kit 语义标签(中英文)。 */
-    private suspend fun labelSection(media: List<MediaItem>, q: String): SearchSection {
-        val uris = withContext(Dispatchers.IO) { labelDao.searchUris(q).toSet() }
-        if (uris.isEmpty()) return SearchSection("label", "照片内容", emptyList())
-        val hits = media.filter { it.uri.toString() in uris }.map { SearchHit(it) }
-        return SearchSection("label", "照片内容 · $q", hits)
-    }
-
-    /** 源 6:类型词(视频/照片)。 */
-    private suspend fun typeSection(media: List<MediaItem>, q: String): SearchSection {
-        val qLower = q.lowercase()
-        val hits = when {
-            qLower == "视频" || qLower == "video" ->
-                media.filter { it.mediaType == MediaType.VIDEO }.map { SearchHit(it) }
-            qLower == "照片" || qLower == "图片" || qLower == "photo" ->
-                media.filter { it.mediaType == MediaType.IMAGE }.map { SearchHit(it) }
-            else -> emptyList()
+        val intersectedUris = perTermResults.first().keys.toMutableSet()
+        for (i in 1 until perTermResults.size) {
+            intersectedUris.retainAll(perTermResults[i].keys)
         }
-        return SearchSection("type", "类型 · $q", hits)
+        if (intersectedUris.isEmpty()) return@withContext emptyList()
+
+        // 4) 综合评分与跨源去重展示
+        val isCombo = parsed.freeTerms.size > 1 || parsed.timeRange != null || parsed.facets.isNotEmpty()
+        data class RankedItem(val item: MediaItem, val score: Float, val bestSource: MatchSource, val note: String?)
+
+        val ranked = intersectedUris.mapNotNull { uriStr ->
+            val item = candidateByUri[uriStr] ?: return@mapNotNull null
+            val termHits = perTermResults.mapNotNull { it[uriStr] }
+            val totalScore = termHits.sumOf { it.score.toDouble() }.toFloat()
+            val dominant = termHits.maxBy { it.score }
+            val combinedNote = if (isCombo) {
+                termHits.mapNotNull { it.note }.distinct().take(2).joinToString(" · ").ifBlank { null }
+            } else {
+                dominant.note
+            }
+            RankedItem(item, totalScore, dominant.source, combinedNote)
+        }.sortedWith(compareByDescending<RankedItem> { it.score }.thenByDescending { it.item.sortTs })
+
+        if (isCombo) {
+            val titleParts = buildList {
+                parsed.timeRange?.let { add(it.label) }
+                parsed.facets.forEach {
+                    add(
+                        when (it) {
+                            SearchFacet.RAW -> "RAW"
+                            SearchFacet.ULTRA_RAW -> "UltraRAW"
+                            SearchFacet.VIDEO -> "视频"
+                            SearchFacet.IMAGE -> "照片"
+                            SearchFacet.FAVORITES -> "收藏"
+                        },
+                    )
+                }
+                add(parsed.freeTerms.joinToString(" + "))
+            }
+            return@withContext listOf(
+                SearchSection(
+                    id = "combo",
+                    title = "综合命中 · ${titleParts.joinToString(" · ")}",
+                    hits = ranked.map { SearchHit(it.item, it.note) },
+                ),
+            )
+        }
+
+        // 单词检索：每个媒体条仅归入其最高得分的主源分区,彻底消除多区重复计数
+        ranked.groupBy { it.bestSource }
+            .entries
+            .sortedBy { it.key.priority }
+            .map { (src, group) ->
+                val title = if (src == MatchSource.ALBUM || src == MatchSource.LABEL) {
+                    "${src.sectionTitle} · ${parsed.freeTerms.first()}"
+                } else {
+                    src.sectionTitle
+                }
+                SearchSection(
+                    id = src.id,
+                    title = title,
+                    hits = group.map { SearchHit(it.item, it.note) },
+                )
+            }
+    }
+
+    private suspend fun searchSingleTerm(
+        term: String,
+        candidates: List<MediaItem>,
+        candidateByUri: Map<String, MediaItem>,
+        dateKeys: Map<Uri, List<String>>,
+    ): Map<String, TermHit> = coroutineScope {
+        val variants = SearchSynonyms.expand(term)
+        val bestPerUri = HashMap<String, TermHit>()
+
+        fun record(uri: String, hit: TermHit) {
+            val prev = bestPerUri[uri]
+            if (prev == null || hit.score > prev.score) {
+                bestPerUri[uri] = hit
+            }
+        }
+
+        val ocrJob = async {
+            val ftsUris = LinkedHashSet<String>()
+            val likeRows = LinkedHashMap<String, OcrTextEntity>()
+            for (v in variants) {
+                SearchTokenizer.buildFtsMatchQuery(v)?.let { ftsQ ->
+                    runCatching { ocrFtsDao.searchMatch(ftsQ) }.getOrNull()?.let { uris ->
+                        uris.filter { it in candidateByUri }.forEach { ftsUris.add(it) }
+                    }
+                }
+                runCatching { ocrDao.search(v) }.getOrNull()?.forEach { row ->
+                    if (row.mediaUri in candidateByUri) likeRows[row.mediaUri] = row
+                }
+            }
+            val needFetch = (ftsUris - likeRows.keys).toList()
+            for (chunk in needFetch.chunked(400)) {
+                ocrDao.byUris(chunk).forEach { row -> likeRows[row.mediaUri] = row }
+            }
+            likeRows.values.mapNotNull { row ->
+                val matchedV = variants.firstOrNull { row.text.contains(it, ignoreCase = true) } ?: term
+                val count = countOccurrences(row.text.lowercase(), matchedV.lowercase()).coerceAtLeast(1)
+                val base = if (matchedV.equals(term, ignoreCase = true)) 125f else 95f
+                val score = base + (count - 1).coerceAtMost(5) * 6f
+                row.mediaUri to TermHit(score, MatchSource.OCR, snippet(row.text, matchedV))
+            }
+        }
+
+        val exifJob = async {
+            val out = ArrayList<Pair<String, TermHit>>()
+            for (v in variants) {
+                val rows = runCatching { mediaIndexDao.searchExif(v) }.getOrDefault(emptyList())
+                for (row in rows) {
+                    if (row.mediaUri !in candidateByUri) continue
+                    val isDirect = v.equals(term, ignoreCase = true)
+                    val exactFocalOrModel = row.focalLengthMm.equals(v, ignoreCase = true) ||
+                        row.cameraModel.contains(v, ignoreCase = true)
+                    val score = (if (exactFocalOrModel) 115f else 95f) + (if (isDirect) 5f else -10f)
+                    val note = listOf(row.cameraModel, row.focalLengthMm, row.aperture, row.iso)
+                        .filter { it.isNotBlank() }
+                        .take(2)
+                        .joinToString(" · ")
+                        .ifBlank { null }
+                    out += row.mediaUri to TermHit(score, MatchSource.EXIF, note)
+                }
+            }
+            out
+        }
+
+        val labelJob = async {
+            val out = ArrayList<Pair<String, TermHit>>()
+            for (v in variants) {
+                val rows = runCatching { labelDao.searchScored(v) }.getOrDefault(emptyList())
+                for (row in rows) {
+                    if (row.mediaUri !in candidateByUri) continue
+                    val direct = v.equals(term, ignoreCase = true)
+                    val score = 70f * row.confidence + (if (direct) 18f else 0f)
+                    val labelText = row.labelZh.ifBlank { row.label }
+                    out += row.mediaUri to TermHit(score, MatchSource.LABEL, labelText)
+                }
+            }
+            out
+        }
+
+        val localJob = async {
+            val out = ArrayList<Pair<String, TermHit>>()
+            for (item in candidates) {
+                val uriStr = item.uri.toString()
+                for (v in variants) {
+                    if (item.bucketName.contains(v, ignoreCase = true)) {
+                        val exact = item.bucketName.equals(v, ignoreCase = true)
+                        out += uriStr to TermHit(if (exact) 108f else 85f, MatchSource.ALBUM, item.bucketName)
+                        break
+                    }
+                }
+                if (dateKeys[item.uri]?.any { k -> k.contains(term, ignoreCase = true) } == true) {
+                    out += uriStr to TermHit(65f, MatchSource.DATE, null)
+                }
+                for (v in variants) {
+                    if (item.displayName.contains(v, ignoreCase = true)) {
+                        out += uriStr to TermHit(55f, MatchSource.FILE, null)
+                        break
+                    }
+                }
+            }
+            out
+        }
+
+        ocrJob.await().forEach { (u, h) -> record(u, h) }
+        exifJob.await().forEach { (u, h) -> record(u, h) }
+        labelJob.await().forEach { (u, h) -> record(u, h) }
+        localJob.await().forEach { (u, h) -> record(u, h) }
+        bestPerUri
     }
 
     // ───────────────────────── 工具 ─────────────────────────
@@ -312,9 +524,9 @@ class SearchViewModel @Inject constructor(
         return count
     }
 
-    /** OCR 命中片段:关键词前后各取若干字,两端加省略号。 */
+    /** OCR 命中片段:忽略大小写定位关键词前后各取若干字。 */
     private fun snippet(text: String, q: String, radius: Int = 14): String {
-        val idx = text.indexOf(q)
+        val idx = text.indexOf(q, ignoreCase = true)
         if (idx < 0) return text.take(radius * 2)
         val start = (idx - radius).coerceAtLeast(0)
         val end = (idx + q.length + radius).coerceAtMost(text.length)
@@ -322,10 +534,6 @@ class SearchViewModel @Inject constructor(
             (if (end < text.length) "…" else "")
     }
 
-    /**
-     * 每张照片的拍摄日期候选关键词(多种常见输入格式,查询按子串包含匹配)。
-     * media 引用未变时直接复用缓存,避免每次查询全量重算。
-     */
     private fun dateKeysFor(media: List<MediaItem>): Map<Uri, List<String>> {
         dateKeysCache?.let { (m, cache) -> if (m === media) return cache }
         val cal = java.util.Calendar.getInstance()
@@ -353,6 +561,6 @@ class SearchViewModel @Inject constructor(
     private var dateKeysCache: Pair<List<MediaItem>, Map<Uri, List<String>>>? = null
 
     companion object {
-        private const val DEBOUNCE_MS = 250L
+        private const val DEBOUNCE_MS = 220L
     }
 }

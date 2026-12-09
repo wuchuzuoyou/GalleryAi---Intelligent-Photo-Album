@@ -11,6 +11,7 @@ internal class LeicaDcpBridge private constructor(
     private val sourceHueSat: LeicaHueSat2d?,
     private val sourceHueSatEncoded: Boolean,
     private val targetHueSat: LeicaHueSat2d?,
+    private val targetHueSatEncoded: Boolean,
     private val inverseTable: LeicaHueSat2d?,
     private val inverseRounds: Int,
     val sceneKelvin: Float,
@@ -43,7 +44,7 @@ internal class LeicaDcpBridge private constructor(
     private fun applySource(table: LeicaHueSat2d) {
         if (sourceHueSatEncoded) for (c in pixel.indices) pixel[c] = FilmMath.pow(pixel[c], 1f / 2.2f)
         FilmMath.rgbToHsv(pixel[0], pixel[1], pixel[2], hsv)
-        table.sample(hsv[0], hsv[1], coefficients)
+        table.sample(hsv[0], hsv[1], hsv[2], coefficients)
         FilmMath.hsvToRgb(
             hsv[0] + coefficients[0] / 60f,
             (hsv[1] * coefficients[1]).coerceIn(0f, 1f),
@@ -54,7 +55,15 @@ internal class LeicaDcpBridge private constructor(
     }
 
     private fun invertTarget(table: LeicaHueSat2d) {
-        FilmMath.rgbToHsv(pixel[0].coerceAtLeast(0f), pixel[1].coerceAtLeast(0f), pixel[2].coerceAtLeast(0f), hsv)
+        var pr = pixel[0].coerceAtLeast(0f)
+        var pg = pixel[1].coerceAtLeast(0f)
+        var pb = pixel[2].coerceAtLeast(0f)
+        if (targetHueSatEncoded) {
+            pr = FilmMath.srgbEncode(pr)
+            pg = FilmMath.srgbEncode(pg)
+            pb = FilmMath.srgbEncode(pb)
+        }
+        FilmMath.rgbToHsv(pr, pg, pb, hsv)
         val targetHue = hsv[0]
         val targetSat = hsv[1]
         var hue = targetHue
@@ -71,6 +80,11 @@ internal class LeicaDcpBridge private constructor(
         }
         table.sample(hue, sat, coefficients)
         FilmMath.hsvToRgb(hue, sat, hsv[2] / coefficients[2].coerceAtLeast(1e-4f), pixel)
+        if (targetHueSatEncoded) {
+            pixel[0] = FilmMath.srgbDecode(pixel[0])
+            pixel[1] = FilmMath.srgbDecode(pixel[1])
+            pixel[2] = FilmMath.srgbDecode(pixel[2])
+        }
     }
 
     companion object {
@@ -138,18 +152,22 @@ internal class LeicaDcpBridge private constructor(
             val targetMatrix = FilmMath.matMul(FilmMath.inv3(targetFm), proPhotoToXyz)
             if (targetScale != null) for (i in targetMatrix.indices) targetMatrix[i] *= targetScale[i / 3]
             val sourceTable = if (useHueSat && source.hueSat1 != null) {
-                require(source.hueSatDims.size >= 3 && source.hueSatDims[2] == 1) {
-                    "徕卡显影要求二维 HueSatMap 的源 DCP"
+                require(source.hueSatDims.size >= 3 && source.hueSatDims[0] > 0 && source.hueSatDims[1] >= 1 && source.hueSatDims[2] >= 1) {
+                    "徕卡显影的源 DCP HueSatMap 维度无效"
                 }
-                LeicaHueSat2d(source.hueSatDims[0], source.hueSatDims[1],
-                    mix(source.hueSat1, source.hueSat2 ?: source.hueSat1, sourceWeight))
+                LeicaHueSat2d(
+                    source.hueSatDims[0],
+                    source.hueSatDims[1],
+                    mix(source.hueSat1, source.hueSat2 ?: source.hueSat1, sourceWeight),
+                    source.hueSatDims[2],
+                )
             } else null
             val targetTable = if (useHueSat) {
                 LeicaHueSat2d(dst.hueDivisions, dst.satDivisions, mix(dst.hueSat1, dst.hueSat2, targetWeight))
             } else null
             return LeicaDcpBridge(
                 sourceMatrix, targetMatrix, sourceTable, source.hueSatEncoding == 1,
-                targetTable, if (iterativeInverseRounds == null) targetTable?.inverseTable() else null,
+                targetTable, false, if (iterativeInverseRounds == null) targetTable?.inverseTable() else null,
                 iterativeInverseRounds ?: 2, cct,
             )
         }
@@ -234,6 +252,33 @@ internal object LeicaColorTemperature {
         return temperature[best].toFloat()
     }
 
+    /** 白点在 CIE 1960 uv 上相对普朗克轨迹的偏移（正 = 轨迹上方/偏绿，负 = 下方/偏品红）。 */
+    fun duvOf(white: FloatArray): Float {
+        val denominator = (white[0] + 15.0 * white[1] + 3.0 * white[2]).coerceAtLeast(1e-12)
+        val wu = 4.0 * white[0] / denominator
+        val wv = 6.0 * white[1] / denominator
+        var best = 0
+        var distance = Double.POSITIVE_INFINITY
+        for (i in temperature.indices) {
+            val du = u[i] - wu
+            val dv = v[i] - wv
+            val d = du * du + dv * dv
+            if (d < distance) {
+                distance = d
+                best = i
+            }
+        }
+        val lo = (best - 1).coerceAtLeast(0)
+        val hi = (best + 1).coerceAtMost(LAST)
+        val tu = u[hi] - u[lo]
+        val tv = v[hi] - v[lo]
+        val direction = if (tu < 0.0) -1.0 else 1.0
+        val length = hypot(tu, tv).coerceAtLeast(1e-12)
+        val nu = -tv * direction / length
+        val nv = tu * direction / length
+        return ((wu - u[best]) * nu + (wv - v[best]) * nv).toFloat()
+    }
+
     fun white(kelvin: Float, duv: Float = 0f): FloatArray {
         val i = temperature.indices.minBy { abs(temperature[it] - kelvin) }
         val lo = (i - 1).coerceAtLeast(0)
@@ -250,37 +295,109 @@ internal object LeicaColorTemperature {
         return floatArrayOf((x / y).toFloat(), 1f, ((1 - x - y) / y).toFloat())
     }
 
-    fun manualWhite(spec: String): FloatArray? {
+    /**
+     * 手动色温。
+     *
+     * @param asShotDuv 原片的 tint（相对普朗克轨迹的偏移）。用户只给色温时**保留**原片 tint——
+     *   这是 Lightroom / 相机的语义；以前这里恒为 0，等于把 tint 归零（17U 实测 GM +2.9 → +40）。
+     *   显式写了 `"5200K,-0.008"` 时以用户偏移为准，不再叠加。
+     */
+    fun manualWhite(spec: String, asShotDuv: Float = 0f): FloatArray? {
         if (spec == "camera") return null
         val tokens = spec.split(',')
         require(tokens.size <= 2) { "白平衡格式应为色温和可选偏移" }
-        val kelvin = tokens[0].trim().removeSuffix("K").toFloat()
-        val duv = tokens.getOrNull(1)?.trim()?.toFloat() ?: 0f
+        // 非 K 串（M9 预设名 daylight/cloudy/…）返回 null，让调用方走 AWB 原表路径。
+        // 这里必须用 toFloatOrNull：toFloat 会直接抛 NumberFormatException，
+        // vc272 及之前 M9 的预设白平衡因此全部渲染失败（phase=FAILED）。
+        val kelvin = tokens[0].trim().removeSuffix("K").toFloatOrNull() ?: return null
+        val explicit = tokens.getOrNull(1)?.trim()?.toFloat()
+        val duv = explicit ?: asShotDuv.coerceIn(-0.05f, 0.05f)
         require(kelvin.isFinite() && kelvin in 1667f..25000f && duv.isFinite() && abs(duv) <= 0.05f)
         return white(kelvin, duv)
     }
 }
 
-internal class LeicaHueSat2d(private val hues: Int, private val sats: Int, private val data: FloatArray) {
+internal class LeicaHueSat2d(
+    private val hues: Int,
+    private val sats: Int,
+    private val data: FloatArray,
+    private val vals: Int = 1,
+) {
     init {
-        require(hues > 0 && sats >= 2 && hues.toLong() * sats * 3 == data.size.toLong())
+        require(hues > 0 && sats >= 1 && vals >= 1 && hues.toLong() * sats * vals * 3 == data.size.toLong())
     }
 
-    fun sample(hue: Float, sat: Float, out: FloatArray) {
-        val h = hue * hues / 6f
-        val s = sat * (sats - 1)
-        val hIndex = h.toInt()
-        val h0 = hIndex % hues
+    fun sample(hue: Float, sat: Float, out: FloatArray) = sample(hue, sat, 0.5f, out)
+
+    fun sample(hue: Float, sat: Float, value: Float, out: FloatArray) {
+        if (vals == 1 && sats >= 2 && hue >= 0f && hue < 6f) {
+            val h = hue * hues / 6f
+            val s = sat * (sats - 1)
+            val hIndex = h.toInt()
+            val h0 = hIndex % hues
+            val h1 = (h0 + 1) % hues
+            val hf = h - hIndex
+            val s0 = s.toInt().coerceIn(0, sats - 2)
+            val sf = s - s0
+            val a = (h0 * sats + s0) * 3
+            val b = (h1 * sats + s0) * 3
+            for (c in 0..2) {
+                val low = data[a + c] * (1f - hf) + data[b + c] * hf
+                val high = data[a + 3 + c] * (1f - hf) + data[b + 3 + c] * hf
+                out[c] = low * (1f - sf) + high * sf
+            }
+            return
+        }
+        val wrapped = ((hue % 6f) + 6f) % 6f
+        val h = wrapped * hues / 6f
+        val hf0 = kotlin.math.floor(h)
+        var h0 = hf0.toInt() % hues
+        if (h0 < 0) h0 += hues
         val h1 = (h0 + 1) % hues
-        val hf = h - hIndex
-        val s0 = s.toInt().coerceIn(0, sats - 2)
-        val sf = s - s0
-        val a = (h0 * sats + s0) * 3
-        val b = (h1 * sats + s0) * 3
+        val hf = h - hf0
+
+        val s0: Int
+        val s1: Int
+        val sf: Float
+        if (sats >= 2) {
+            val s = sat.coerceIn(0f, 1f) * (sats - 1)
+            s0 = kotlin.math.floor(s).toInt().coerceIn(0, sats - 2)
+            s1 = s0 + 1
+            sf = s - s0
+        } else {
+            s0 = 0; s1 = 0; sf = 0f
+        }
+
+        val v0: Int
+        val v1: Int
+        val vf: Float
+        if (vals >= 2) {
+            val v = value.coerceIn(0f, 1f) * (vals - 1)
+            v0 = kotlin.math.floor(v).toInt().coerceIn(0, vals - 2)
+            v1 = v0 + 1
+            vf = v - v0
+        } else {
+            v0 = 0; v1 = 0; vf = 0f
+        }
+
+        val base00 = ((v0 * hues + h0) * sats + s0) * 3
+        val base01 = ((v0 * hues + h0) * sats + s1) * 3
+        val base10 = ((v0 * hues + h1) * sats + s0) * 3
+        val base11 = ((v0 * hues + h1) * sats + s1) * 3
+        val up00 = ((v1 * hues + h0) * sats + s0) * 3
+        val up01 = ((v1 * hues + h0) * sats + s1) * 3
+        val up10 = ((v1 * hues + h1) * sats + s0) * 3
+        val up11 = ((v1 * hues + h1) * sats + s1) * 3
         for (c in 0..2) {
-            val low = data[a + c] * (1f - hf) + data[b + c] * hf
-            val high = data[a + 3 + c] * (1f - hf) + data[b + 3 + c] * hf
-            out[c] = low * (1f - sf) + high * sf
+            val lo = (data[base00 + c] * (1f - hf) + data[base10 + c] * hf) * (1f - sf) +
+                (data[base01 + c] * (1f - hf) + data[base11 + c] * hf) * sf
+            if (vals == 1) {
+                out[c] = lo
+            } else {
+                val hi = (data[up00 + c] * (1f - hf) + data[up10 + c] * hf) * (1f - sf) +
+                    (data[up01 + c] * (1f - hf) + data[up11 + c] * hf) * sf
+                out[c] = lo * (1f - vf) + hi * vf
+            }
         }
     }
 

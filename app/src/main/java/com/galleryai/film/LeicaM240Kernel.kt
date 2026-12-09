@@ -80,28 +80,38 @@ internal class LeicaM240Look private constructor(
     }
 }
 
-/** Port of AnyCam's Typ 240 colorcomp kernel. Input is white-balanced target camera RGB in 12-bit units. */
+/** Port of AnyCam's Typ 240 colorcomp kernel (`m240p.py`). Input is white-balanced target camera RGB in 12-bit units. */
 internal class LeicaM240Kernel(
     private val look: LeicaM240Look,
     mode: LeicaM240Mode = LeicaM240Mode.STANDARD,
     contrast: Int = 0,
     saturation: Int = 0,
     private val monochrome: Boolean = false,
+    softShoulderGain: Float? = null,
 ) {
     private val toneOffset = tableIndex(mode, contrast) * LeicaM240Look.TONE_LENGTH
     private val satOffset = tableIndex(mode, saturation) * LeicaM240Look.SAT_LENGTH
+    private val highlight: LeicaHighlight? = softShoulderGain?.let { gain ->
+        val curve = FloatArray(LeicaM240Look.TONE_LENGTH) { x ->
+            val idx = (x * look.toneGain[toneOffset + x]).toInt()
+                .coerceIn(0, LeicaM240Look.GAMMA_LENGTH - 1)
+            look.gamma[idx]
+        }
+        LeicaHighlight(curve, gain * 3750f)
+    }
 
     /** Writes interleaved sRGB-encoded RGB. Input and output may be the same array. */
     fun render(camera12: FloatArray, pixels: Int, out: FloatArray) {
         require(pixels in 0..minOf(camera12.size, out.size) / 3)
         val matrix = look.colorComp
+        val hl = highlight
         for (i in 0 until pixels * 3 step 3) {
             val r = camera12[i]
             val g = camera12[i + 1]
             val b = camera12[i + 2]
-            val red = toneAndGamma(matrix[0] * r + matrix[1] * g + matrix[2] * b)
-            val green = toneAndGamma(matrix[3] * r + matrix[4] * g + matrix[5] * b)
-            val blue = toneAndGamma(matrix[6] * r + matrix[7] * g + matrix[8] * b)
+            val red = toneAndGamma(matrix[0] * r + matrix[1] * g + matrix[2] * b, hl)
+            val green = toneAndGamma(matrix[3] * r + matrix[4] * g + matrix[5] * b, hl)
+            val blue = toneAndGamma(matrix[6] * r + matrix[7] * g + matrix[8] * b, hl)
             val y = 0.299f * red + 0.587f * green + 0.114f * blue
             if (monochrome) {
                 out[i] = y
@@ -109,17 +119,47 @@ internal class LeicaM240Kernel(
                 out[i + 2] = y
             } else {
                 val sat = lookup(look.lumaSaturation, satOffset, LeicaM240Look.SAT_LENGTH, y * 255f)
-                out[i] = (y + (red - y) * sat).coerceIn(0f, 1f)
-                out[i + 1] = (y + (green - y) * sat).coerceIn(0f, 1f)
-                out[i + 2] = (y + (blue - y) * sat).coerceIn(0f, 1f)
+                val pr = y + (red - y) * sat
+                val pg = y + (green - y) * sat
+                val pb = y + (blue - y) * sat
+                if (hl != null) {
+                    val before = gamutReach(red, green, blue, y).coerceAtMost(1f)
+                    val reach = gamutReach(pr, pg, pb, y)
+                    val start = before.coerceAtLeast(0.8f)
+                    val keep = if (reach > start) {
+                        val u = reach - start
+                        val room = (1f - start).coerceAtLeast(0f)
+                        val softR = if (room > 0f) room * u / (room + u) else 0f
+                        (start + softR) / reach.coerceAtLeast(1e-6f)
+                    } else 1f
+                    out[i] = (y + (pr - y) * keep).coerceIn(0f, 1f)
+                    out[i + 1] = (y + (pg - y) * keep).coerceIn(0f, 1f)
+                    out[i + 2] = (y + (pb - y) * keep).coerceIn(0f, 1f)
+                } else {
+                    out[i] = pr.coerceIn(0f, 1f)
+                    out[i + 1] = pg.coerceIn(0f, 1f)
+                    out[i + 2] = pb.coerceIn(0f, 1f)
+                }
             }
         }
     }
 
-    private fun toneAndGamma(code: Float): Float {
-        val rgb = code.coerceIn(0f, (LeicaM240Look.TONE_LENGTH - 1).toFloat())
+    private fun toneAndGamma(code: Float, hl: LeicaHighlight?): Float {
+        val raw = code.coerceAtLeast(0f)
+        if (hl != null && raw > hl.knee) return hl.sampleSoft(raw)
+        val rgb = raw.coerceAtMost((LeicaM240Look.TONE_LENGTH - 1).toFloat())
         val gain = lookup(look.toneGain, toneOffset, LeicaM240Look.TONE_LENGTH, rgb)
         return lookup(look.gamma, 0, LeicaM240Look.GAMMA_LENGTH, rgb * gain)
+    }
+
+    private fun gamutReach(r: Float, g: Float, b: Float, y: Float): Float {
+        fun ch(v: Float): Float {
+            val d = v - y
+            if (d == 0f) return 0f
+            val room = (if (d > 0f) 1f - y else y).coerceAtLeast(1e-6f)
+            return kotlin.math.abs(d) / room
+        }
+        return maxOf(ch(r), ch(g), ch(b))
     }
 
     private fun lookup(table: FloatArray, offset: Int, size: Int, value: Float): Float {

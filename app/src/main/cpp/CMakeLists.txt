@@ -24,7 +24,13 @@ target_link_libraries(raw PUBLIC jpeg ZLIB::ZLIB log)
 
 # ---- JNI ----
 add_library(hncsraw SHARED hncsraw.cpp)
+target_compile_options(hncsraw PRIVATE -O3)
 target_link_libraries(hncsraw raw jnigraphics)
+
+# ---- JTL 显影原生加速桥接（XNNPACK ORT + NEON 热路径）----
+add_library(jtlfast SHARED jtlfast.cpp)
+target_compile_options(jtlfast PRIVATE -O3)
+target_link_libraries(jtlfast dl log)
 
 # v4.6.0：M9 端上渲染引擎（m9core）与 SpektraLab 胶片模拟（spektra_jni）已整体移除。
 # 两者都只服务单一 UI 入口，却各带一份重量级依赖：m9core 重复链入 LibRaw+jpeg（APK +~1.2MB

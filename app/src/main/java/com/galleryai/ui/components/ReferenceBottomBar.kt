@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -65,7 +68,7 @@ import kotlin.math.sign
 
 private val ReferenceBarPadding = 4.dp
 private val NavigationSlotHeight = NavigationControlSize - ReferenceBarPadding * 2
-private val ReferenceBarTabMinWidth = 76.dp
+private val ReferenceBarTabMinWidth = 80.dp
 
 internal fun navigationBarWidth(itemCount: Int): Dp =
     ReferenceBarTabMinWidth * itemCount + ReferenceBarPadding * 2
@@ -294,16 +297,28 @@ internal fun NavigationTabContent(
     val onSurface = MaterialTheme.colorScheme.onSurface
     Column(
         modifier = Modifier.alpha(contentAlpha).clearAndSetSemantics {},
-        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(22.dp)) { tab.icon(selected) }
+        Box(
+            Modifier.size(20.dp).offset(y = 0.5.dp),
+            contentAlignment = Alignment.Center,
+        ) { tab.icon(selected) }
         Text(
             text = tab.label,
-            color = onSurface.copy(alpha = if (selected) 1f else 0.87f),
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) {
+                onSurface
+            } else {
+                onSurface.copy(alpha = 0.60f)
+            },
+            style = TextStyle(
+                fontSize = 10.5.sp,
+                lineHeight = 11.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
             maxLines = 1,
+            modifier = Modifier.offset(y = (-0.5).dp),
         )
     }
 }

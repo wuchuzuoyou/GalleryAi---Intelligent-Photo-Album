@@ -163,12 +163,11 @@ class LutRecommenderTest {
             assertTrue("席位 1/2 画像距离应 >= PROFILE_DISTANCE_MIN(实际 %.3f)".format(d),
                 d >= LutRecommender.PROFILE_DISTANCE_MIN - 1e-4f)
         }
-        // 席位 1 语义:还原质感优先(HNCS 影调,或低攻击性 + 近中性色温)
+        // 席位 1 语义:还原质感优先(低攻击性 + 近中性色温)
         val s1 = out[0].profile
         assertTrue("席位 1 应是还原/自然向,实际 " + s1.id +
-            "(hncs=" + s1.hncsLook + ", agg=" + s1.aggressiveness + ", warm=" + s1.warmthShift + ")",
-            s1.hncsLook != null ||
-                (s1.aggressiveness <= 0.85f && kotlin.math.abs(s1.warmthShift) < 0.03f))
+            "(agg=" + s1.aggressiveness + ", warm=" + s1.warmthShift + ")",
+            s1.aggressiveness <= 0.85f && kotlin.math.abs(s1.warmthShift) < 0.03f)
     }
 
     @Test

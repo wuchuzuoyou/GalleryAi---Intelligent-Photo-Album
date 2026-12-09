@@ -1,10 +1,10 @@
 # GalleryAI
 
-Android 相册应用：**本地媒体库浏览 + 端侧 AI 构图分析 / 智能裁剪 / 3D LUT 调色**。
+Android 相册应用：**本地媒体库浏览 + 端侧 AI 构图分析 / 智能裁剪 / 3D LUT 调色 / 胶片显影**。
 
 全部推理在设备本地完成（ONNX Runtime + ML Kit），照片不出设备；云端视觉大模型是**可选**能力，默认关闭且仓库不含任何凭据。
 
-- 版本：`versionName 3.10.20` / `versionCode 109`
+- 版本：`versionName 6.0` / `versionCode 302`
 - 技术栈：Kotlin + Jetpack Compose + Hilt + Room + Paging3 + ONNX Runtime
 - 平台要求：Android 14（API 34）及以上，**仅 arm64-v8a**
 
@@ -19,6 +19,7 @@ Android 相册应用：**本地媒体库浏览 + 端侧 AI 构图分析 / 智能
 | 搜索 | ML Kit 图像标注（语义标签）+ 中文 OCR 全文索引；时间语义查询（「去年夏天」） |
 | AI 构图 | 构图规则评分、多候选裁剪框生成、NIMA 美学评分、U²-Net 主体分割与主体保护 |
 | LUT 调色 | 33³ 3D LUT 三线性采样、内置 LUT 目录 + 用户 `.cube` 导入、AI 影调融合、肤色安全（CIEDE2000） |
+| 胶片显影 | DNG/RAW 端侧显影管线（支持多机型风格与物理胶片模拟、P0/P1 加速与全分辨率导出） |
 | 裁剪导出 | JPEG q98 baseline、EXIF 继承、HDR gainmap 保留 |
 | 云端 AI（可选） | OpenAI 兼容 `/chat/completions` 协议的照片评议与影调建议；失败一律回退离线结果 |
 
@@ -85,9 +86,11 @@ VISION_API_KEY=你的Key ./gradlew :app:assembleDebug
 
 ```
 GalleryAI/
-├── app/                        # 宿主 App:媒体库 / 查看器 / 搜索 / 设置
+├── app/                        # 宿主 App:媒体库 / 查看器 / 显影 / 搜索 / 设置
 │   └── src/main/java/com/galleryai/
 │       ├── data/               # MediaStore 扫描、拼贴行打包、Room DB、OCR、后台打标
+│       ├── film/               # 胶片显影管线（DCP / X100VI / ARRI / FotuFilm / AnyCam 对齐引擎）
+│       ├── jtl/                # JTL 原生加速显影封装
 │       ├── ui/                 # photos / albums / search / settings / components(液态玻璃)
 │       └── viewmodel/
 └── feature/composition/        # 可独立复用的构图 feature 模块
@@ -120,7 +123,7 @@ GalleryAI/
 ./gradlew :app:testDebugUnitTest :feature:composition:testDebugUnitTest
 ```
 
-约 30 个 JVM 单测，覆盖构图规则、裁剪几何、LUT 采样与 AI 融合（含 `lut_parity.json` 对拍）、EXIF 变换、评分降级与取消语义。
+约 490 个 JVM 单测（`:app` 122 项 + `:feature:composition` 371 项），覆盖构图规则、裁剪几何、LUT 采样与 AI 融合（含 `lut_parity.json` 对拍）、胶片显影引擎、DNG 元数据、搜索索引、EXIF 变换、评分降级与取消语义。
 
 ---
 
@@ -136,4 +139,4 @@ GalleryAI/
 
 ## 许可证
 
-本项目采用 **MIT** 许可证，见 [`LICENSE`](LICENSE)。第三方依赖与资产的许可声明见 [`NOTICE`](NOTICE)。
+本项目代码主要采用 **MIT** 许可证，见 [`LICENSE`](LICENSE)；部分派生模块遵循 **GPL-3.0-or-later**，第三方依赖、模型与资产的许可声明见 [`NOTICE`](NOTICE)。

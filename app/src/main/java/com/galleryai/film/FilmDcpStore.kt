@@ -30,6 +30,8 @@ internal object FilmDcpStore {
         val filePath: String,
         val importedAt: Long,
         val preferred: Boolean = false,
+        /** 落盘文件体积（字节），列表展示用。 */
+        val bytes: Long = 0,
     )
 
     data class Selected(val item: Imported, val profile: DcpProfile)
@@ -66,6 +68,7 @@ internal object FilmDcpStore {
                 filePath = file.absolutePath,
                 importedAt = row.optLong("at"),
                 preferred = row.optBoolean("preferred"),
+                bytes = file.length(),
             )
         }
     }
@@ -121,7 +124,7 @@ internal object FilmDcpStore {
         val profile = try {
             DcpParser.parse(bytes, id)
         } catch (e: Exception) {
-            throw IllegalArgumentException("无法解析 DCP", e)
+            throw IllegalArgumentException("结构无法解析（不是有效的 .dcp）", e)
         }
         require(profile.colorMatrix1?.size == 9) { "缺少可用于 RAW 显影的三通道 ColorMatrix" }
         require(isCalibrated(profile)) { "相机矩阵或颜色映射表无效" }
@@ -190,9 +193,15 @@ internal object FilmDcpStore {
             .map(::cameraKey).filter { it.isNotEmpty() }.toSet()
         // 物理焦距的通用倍率只用于内置兜底，不能据此套用用户的镜头矩阵。
         val lens = if (guess.focal35 != null) guess.lens else DcpLens.UNKNOWN
+        // 17 Ultra 为三摄（无独立超长焦模组），长焦连续光学/裁剪超过 100mm 时优先复用 TELE 配置。
+        val allowTeleFallback = lens == DcpLens.SUPER_TELE && guess.bodyLabel == "Xiaomi 17 Ultra"
         return items.asSequence()
-            .filter { cameraKey(it.camera) in keys && (it.lens == lens || it.lens == DcpLens.UNKNOWN) }
-            .sortedWith(compareByDescending<Imported> { it.lens != DcpLens.UNKNOWN }
+            .filter {
+                cameraKey(it.camera) in keys &&
+                    (it.lens == lens || (allowTeleFallback && it.lens == DcpLens.TELE) || it.lens == DcpLens.UNKNOWN)
+            }
+            .sortedWith(compareByDescending<Imported> { it.lens == lens }
+                .thenByDescending { it.lens != DcpLens.UNKNOWN }
                 .thenByDescending { it.preferred }
                 .thenByDescending { it.importedAt }
                 .thenBy { it.id })

@@ -355,8 +355,7 @@ class LutRecommender(
      * 往哪几个方向走",不是"同一方向上最像的三条"。
      *
      * 席位语义(顺序即展示顺序):
-     *  1. **还原质感**:优先 HNCS 影调(1D LUT + CLAHE,跨分辨率的光影质感),
-     *     其次低攻击性 + 近中性色温的自然影调。第一眼必须"高级且不出错"。
+     *  1. **还原质感**:优先低攻击性 + 近中性色温的自然影调。第一眼必须"高级且不出错"。
      *  2. **氛围叙事**:与席位 1 画像距离 ≥ [PROFILE_DISTANCE_MIN] 的风格化候选
      *     (高攻击性或明确的冷暖/绿品倾向),提供审美对比。
      *  3. **破格探索**:画面"影调成立但色彩杂乱"时强推黑白(救场);否则沿用
@@ -375,13 +374,10 @@ class LutRecommender(
         if (pool.size == 1 || topN == 1) return pool.take(topN)
 
         val seats = ArrayList<LutEval>(topN)
-        // 席位 1:还原质感。HNCS 影调优先——它们是"线性 LUT + 内容自适应 CLAHE"
-        // 的管线产物,画质底子与 3D 拼图不在一个量级,拿来做第一眼最稳。
-        val seat1 = pool.firstOrNull { it.p.hncsLook != null }
-            ?: pool.firstOrNull {
-                it.p.aggressiveness <= 0.85f && abs(it.p.warmthShift) < 0.03f
-            }
-            ?: pool.first()
+        // 席位 1:还原质感。优先低攻击性、近中性色温的自然影调。
+        val seat1 = pool.firstOrNull {
+            it.p.aggressiveness <= 0.85f && abs(it.p.warmthShift) < 0.03f
+        } ?: pool.first()
         seats.add(seat1)
 
         // 席位 2:氛围叙事。必须是"另一种走向",同门师兄弟留给沉底/后续。

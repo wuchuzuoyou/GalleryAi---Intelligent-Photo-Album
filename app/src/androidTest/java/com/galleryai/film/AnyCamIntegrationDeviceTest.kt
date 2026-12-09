@@ -109,7 +109,7 @@ class AnyCamIntegrationDeviceTest {
                 }
                 android.os.SystemClock.sleep(400)
                 capture("engine-switch-menu.png")
-                press("anycam_style_leica_m240p", "Leica M (Typ 240)") {
+                press("anycam_style_leica_m240p", "Leica M (Typ 240)显影") {
                     val size = context.resources.displayMetrics
                     check(size.widthPixels == 1440 && size.heightPixels in 3000..3200)
                     tap(720f, 2495f)

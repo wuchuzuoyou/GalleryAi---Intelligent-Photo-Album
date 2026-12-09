@@ -29,14 +29,19 @@ internal class LeicaM9WhiteBalance(bytes: ByteArray) {
     private val yBreaks = IntArray(yCount) { table.getInt(0x3a0 + 4 * it) }
     private val zoneIds = IntArray(yCount) { table.getInt(0x8b4 + 4 * it) }
 
-    fun neutral(spec: String): FloatArray {
-        val offsets = presets[spec]
-        val (x, y) = if (offsets == null) {
-            val temperature = spec.removeSuffix("K").toFloat()
-            require(temperature.isFinite())
-            kelvin(temperature)
-        } else {
+    fun neutral(spec: String): FloatArray =
+        neutralOrNull(spec) ?: error("Invalid M9 white balance spec: $spec")
+
+    fun neutralOrNull(spec: String): FloatArray? {
+        val key = spec.trim().lowercase()
+        val offsets = presets[key]
+        val (x, y) = if (offsets != null) {
             short(offsets.first) to short(offsets.second)
+        } else {
+            if (',' in key) return null
+            val temperature = (if (key.endsWith("k")) key.dropLast(1) else key).toFloatOrNull() ?: return null
+            if (!temperature.isFinite()) return null
+            kelvin(temperature)
         }
         return neutral(Point(x, y))
     }

@@ -10,7 +10,9 @@
 #include "dng_gain_map.h"
 #include "raw_highlight.h"
 #include "raw_chroma_noise.h"
+#include "raw_edge_chroma.h"
 #include "raw_downscale.h"
+#include "film_fast.h"
 
 namespace {
 class FilmRaw : public LibRaw {
@@ -44,12 +46,16 @@ public:
         }, this);
     }
 
-    void enableDngCorrections() {
-        const auto &data = imgdata.color.dng_levels.rawopcodes[1];
-        if (!imgdata.idata.dng_version || imgdata.idata.filters <= 1000 ||
-            imgdata.idata.colors != 3 || !imgdata.rawdata.raw_image ||
-            imgdata.params.half_size) return;
-        maps = dng::readBayerGainMaps(static_cast<const uint8_t *>(data.data), data.len);
+    void enableNeutralDemosaic(bool applyLensCorrection) {
+        if (imgdata.idata.filters <= 1000 || imgdata.idata.colors != 3 ||
+            !imgdata.rawdata.raw_image || imgdata.params.half_size) return;
+        applyLens = applyLensCorrection;
+        if (applyLens && imgdata.idata.dng_version) {
+            const auto &data = imgdata.color.dng_levels.rawopcodes[1];
+            maps = dng::readBayerGainMaps(static_cast<const uint8_t *>(data.data), data.len);
+        } else {
+            maps.clear();
+        }
         const auto &camMul = imgdata.color.cam_mul;
         if (std::isfinite(camMul[1]) && camMul[1] > 0) {
             for (int c = 0; c < 3; ++c) {
@@ -60,11 +66,13 @@ public:
             }
         }
         if (maps.empty() && !hasWhiteBalance) return;
-        const float iso = imgdata.other.iso_speed;
-        if (!hasNoiseProfile && std::isfinite(iso) && iso >= 800) {
-            const float gain = std::min(iso / 800.0f, 5.0f);
-            noiseShot = 0.00018f * gain;
-            noiseRead = 0.0000005f * gain;
+        if (applyLens) {
+            const float iso = imgdata.other.iso_speed;
+            if (!hasNoiseProfile && std::isfinite(iso) && iso >= 800) {
+                const float gain = std::min(iso / 800.0f, 5.0f);
+                noiseShot = 0.00018f * gain;
+                noiseRead = 0.0000005f * gain;
+            }
         }
         callbacks.pre_scalecolors_cb = [](void *context) {
             auto &raw = *static_cast<FilmRaw *>(static_cast<LibRaw *>(context));
@@ -85,6 +93,7 @@ private:
     std::array<float, 3> wb{1, 1, 1};
     std::array<float, 3> demosaicGain{1, 1, 1};
     std::array<float, 3> cameraGain{1, 1, 1};
+    bool applyLens = false;
     bool hasWhiteBalance = false;
     bool balancedMosaic = false;
     bool hasNoiseProfile = false;
@@ -131,7 +140,7 @@ private:
         balancedWhite = 65535.0f / mapHeadroom;
         const float encode = 65535.0f / (white * mapHeadroom);
         const size_t maskWidth = (width + 1) / 2;
-        if (hasWhiteBalance) clipping.resize(maskWidth * ((height + 1) / 2));
+        if (applyLens && hasWhiteBalance) clipping.resize(maskWidth * ((height + 1) / 2));
         auto &black = image.color.cblack;
         const unsigned blackRows = black[4];
         const unsigned blackCols = black[5];
@@ -143,8 +152,8 @@ private:
                 auto &sample = image.image[size_t(y) * width + x][c];
                 // LibRaw may defer part of a repeating black-level pattern
                 // to scale_colors. Subtract it in sensor units before gain.
-                const unsigned residual = black[c] + (blackRows && blackCols
-                    ? black[6 + y % blackRows * blackCols + x % blackCols] : 0);
+                const unsigned residual = black[c] + (blackRows && blackCols && size_t(blackRows) * blackCols <= 4096
+                    ? black[6 + (y % blackRows) * blackCols + (x % blackCols)] : 0);
                 const unsigned signal = sample > residual ? sample - residual : 0;
                 if (!clipping.empty() && signal > white * 0.94f) {
                     auto &weight = clipping[size_t(y / 2) * maskWidth + x / 2][channel];
@@ -173,14 +182,17 @@ private:
         // Filter R-G and B-G once in white-balanced space, before film curves.
         imgdata.params.med_passes = 1;
         median_filter();
-        if (dng::chromaNoiseStrength(noiseShot, noiseRead) > 0) {
-            const int width = imgdata.sizes.width;
-            const int height = imgdata.sizes.height;
-            std::vector<dng::ChromaSample> rows(size_t(dng::chromaRows) * width);
-            dng::reduceChromaNoise(imgdata.image, width, height, rows.data(),
-                                   balancedWhite, noiseShot, noiseRead);
+        dng::suppressEdgeChromaFringe(imgdata.image, imgdata.sizes.width, imgdata.sizes.height, balancedWhite);
+        if (applyLens) {
+            if (dng::chromaNoiseStrength(noiseShot, noiseRead) > 0) {
+                const int width = imgdata.sizes.width;
+                const int height = imgdata.sizes.height;
+                std::vector<dng::ChromaSample> rows(size_t(dng::chromaRows) * width);
+                dng::reduceChromaNoise(imgdata.image, width, height, rows.data(),
+                                       balancedWhite, noiseShot, noiseRead);
+            }
+            restoreHighlights();
         }
-        restoreHighlights();
         // Keep the JNI contract in camera RGB. DCP calibration applies the
         // white balance when it converts these pixels into the working gamut.
         const size_t count = size_t(imgdata.sizes.width) * imgdata.sizes.height;
@@ -436,11 +448,12 @@ namespace {
 // while reading each window, without copying or rotating the full image.
 void sampleM9Awb(JNIEnv *env, jobjectArray out, const unsigned short *rgb,
                  int width, int height, int flip) {
+    if (!rgb || width <= 0 || height <= 0) return;
     const int sensorWidth = (flip & 4) ? height : width;
     const int sensorHeight = (flip & 4) ? width : height;
     const double sx = sensorWidth / 2608.0, sy = sensorHeight / 1736.0;
-    const int wx = std::max(1, (int) std::nearbyint(4 * sx));
-    const int wy = std::max(1, (int) std::nearbyint(4 * sy));
+    const int wx = std::clamp((int) std::nearbyint(4 * sx), 1, sensorWidth);
+    const int wy = std::clamp((int) std::nearbyint(4 * sy), 1, sensorHeight);
     std::vector<jshort> samples(19 * 29 * 2 * wx * wy * 3);
     auto sample = samples.begin();
     for (int i = 1; i <= 19; ++i) {
@@ -469,12 +482,13 @@ void sampleM9Awb(JNIEnv *env, jobjectArray out, const unsigned short *rgb,
 
 void sampleTyp240Awb(JNIEnv *env, jobjectArray out, const unsigned short *rgb,
                      int width, int height, int flip) {
+    if (!rgb || width <= 0 || height <= 0) return;
     const int sensorWidth = (flip & 4) ? height : width;
     const int sensorHeight = (flip & 4) ? width : height;
     const double sx = sensorWidth / 2992.0;
     const double sy = sensorHeight / 2000.0;
-    const int wx = std::max(1, static_cast<int>(std::nearbyint(8 * sx)));
-    const int wy = std::max(1, static_cast<int>(std::nearbyint(8 * sy)));
+    const int wx = std::clamp(static_cast<int>(std::nearbyint(8 * sx)), 1, sensorWidth);
+    const int wy = std::clamp(static_cast<int>(std::nearbyint(8 * sy)), 1, sensorHeight);
     std::vector<jshort> samples(900 * wx * wy * 3);
     auto sample = samples.begin();
     for (int i = 0; i < 30; ++i) {
@@ -496,6 +510,130 @@ void sampleTyp240Awb(JNIEnv *env, jobjectArray out, const unsigned short *rgb,
     env->SetShortArrayRegion(windows, 0, static_cast<jsize>(samples.size()), samples.data());
     env->SetObjectArrayElement(out, 1, windows);
     env->DeleteLocalRef(windows);
+}
+
+// Leica M10-R AWB samples a 64x64 grid covering the full sensor frame.
+// Capping each cell at 8x8 evenly spaced samples matches full-block means
+// while keeping the JNI buffer <= 1.5 MB even on 50MP+ sensors.
+void sampleM10rAwb(JNIEnv *env, jobjectArray out, const unsigned short *rgb,
+                   int width, int height, int flip) {
+    if (!rgb || width <= 0 || height <= 0) return;
+    const int sensorWidth = (flip & 4) ? height : width;
+    const int sensorHeight = (flip & 4) ? width : height;
+    const int wy = std::clamp(sensorHeight / 64, 1, sensorHeight);
+    const int wx = std::clamp(sensorWidth / 64, 1, sensorWidth);
+    const int ny = std::min(wy, 8);
+    const int nx = std::min(wx, 8);
+    std::vector<jshort> samples(static_cast<size_t>(4096) * ny * nx * 3);
+    auto sample = samples.begin();
+    for (int i = 0; i < 64; ++i) {
+        const int y0 = std::clamp((i * sensorHeight) / 64, 0, std::max(0, sensorHeight - wy));
+        for (int j = 0; j < 64; ++j) {
+            const int x0 = std::clamp((j * sensorWidth) / 64, 0, std::max(0, sensorWidth - wx));
+            for (int syIdx = 0; syIdx < ny; ++syIdx) {
+                const int y = y0 + (syIdx * wy) / ny;
+                const int baseRow = (flip & 2) ? sensorHeight - 1 - y : y;
+                for (int sxIdx = 0; sxIdx < nx; ++sxIdx) {
+                    const int x = x0 + (sxIdx * wx) / nx;
+                    int row = baseRow;
+                    int col = (flip & 1) ? sensorWidth - 1 - x : x;
+                    if (flip & 4) std::swap(row, col);
+                    sample = std::copy_n(rgb + (row * static_cast<size_t>(width) + col) * 3, 3, sample);
+                }
+            }
+        }
+    }
+    auto windows = env->NewShortArray(static_cast<jsize>(samples.size()));
+    if (!windows) return;
+    env->SetShortArrayRegion(windows, 0, static_cast<jsize>(samples.size()), samples.data());
+    env->SetObjectArrayElement(out, 2, windows);
+    env->DeleteLocalRef(windows);
+}
+
+void fillThumbExif(LibRaw &pr, double &aperture, double &shutter, double &iso) {
+    if (aperture > 0 && shutter > 0 && iso > 0) return;
+    if (pr.unpack_thumb() != LIBRAW_SUCCESS) return;
+    const auto &th = pr.imgdata.thumbnail;
+    if (th.tformat != LIBRAW_THUMBNAIL_JPEG || !th.thumb || th.tlength < 16) return;
+    const auto *buf = reinterpret_cast<const unsigned char *>(th.thumb);
+    const size_t len = static_cast<size_t>(th.tlength);
+    if (buf[0] != 0xFF || buf[1] != 0xD8) return;
+    size_t pos = 2;
+    while (pos + 4 <= len) {
+        if (buf[pos] != 0xFF) break;
+        const unsigned char marker = buf[pos + 1];
+        if (marker == 0xD9 || marker == 0xDA) break;
+        if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) {
+            pos += 2;
+            continue;
+        }
+        const size_t segLen = (static_cast<size_t>(buf[pos + 2]) << 8) | buf[pos + 3];
+        if (segLen < 2 || pos + 2 + segLen > len) break;
+        if (marker == 0xE1 && segLen >= 16 && std::memcmp(buf + pos + 4, "Exif\0\0", 6) == 0) {
+            const unsigned char *tiff = buf + pos + 10;
+            const size_t tlen = segLen - 8;
+            const bool le = (tiff[0] == 'I' && tiff[1] == 'I');
+            const bool be = (tiff[0] == 'M' && tiff[1] == 'M');
+            if (!le && !be) break;
+            auto u16 = [&](size_t o) -> uint16_t {
+                return le ? static_cast<uint16_t>(tiff[o] | (tiff[o + 1] << 8))
+                          : static_cast<uint16_t>((tiff[o] << 8) | tiff[o + 1]);
+            };
+            auto u32 = [&](size_t o) -> uint32_t {
+                return le ? (uint32_t(tiff[o]) | (uint32_t(tiff[o + 1]) << 8) |
+                             (uint32_t(tiff[o + 2]) << 16) | (uint32_t(tiff[o + 3]) << 24))
+                          : ((uint32_t(tiff[o]) << 24) | (uint32_t(tiff[o + 1]) << 16) |
+                             (uint32_t(tiff[o + 2]) << 8) | uint32_t(tiff[o + 3]));
+            };
+            if (u16(2) != 42) break;
+            const size_t ifd0 = u32(4);
+            if (ifd0 + 2 > tlen) break;
+            const uint16_t n0 = u16(ifd0);
+            size_t exifIfd = 0;
+            for (uint16_t i = 0; i < n0 && ifd0 + 2 + (i + 1) * 12 <= tlen; ++i) {
+                const size_t e = ifd0 + 2 + i * 12;
+                if (u16(e) == 0x8769) {
+                    exifIfd = u32(e + 8);
+                    break;
+                }
+            }
+            if (exifIfd == 0 || exifIfd + 2 > tlen) break;
+            const uint16_t ne = u16(exifIfd);
+            for (uint16_t i = 0; i < ne && exifIfd + 2 + (i + 1) * 12 <= tlen; ++i) {
+                const size_t e = exifIfd + 2 + i * 12;
+                const uint16_t tag = u16(e);
+                const uint16_t ty = u16(e + 2);
+                const uint32_t cnt = u32(e + 4);
+                const uint32_t valOff = u32(e + 8);
+                auto readRat = [&]() -> double {
+                    if (cnt != 1 || valOff + 8 > tlen) return 0.0;
+                    if (ty == 5) {
+                        const uint32_t num = u32(valOff), den = u32(valOff + 4);
+                        return den ? static_cast<double>(num) / den : 0.0;
+                    }
+                    if (ty == 10) {
+                        const int32_t num = static_cast<int32_t>(u32(valOff));
+                        const int32_t den = static_cast<int32_t>(u32(valOff + 4));
+                        return den ? static_cast<double>(num) / den : 0.0;
+                    }
+                    return 0.0;
+                };
+                if (tag == 0x829A && shutter <= 0) {
+                    const double v = readRat();
+                    if (v > 0) shutter = v;
+                } else if (tag == 0x829D && aperture <= 0) {
+                    const double v = readRat();
+                    if (v > 0) aperture = v;
+                } else if (tag == 0x8827 && iso <= 0) {
+                    if (ty == 3 && cnt == 1) iso = static_cast<double>(u16(e + 8));
+                    else if (ty == 4 && cnt == 1) iso = static_cast<double>(valOff);
+                    else if (ty == 3 && cnt > 1 && valOff + 2 <= tlen) iso = static_cast<double>(u16(valOff));
+                }
+            }
+            break;
+        }
+        pos += 2 + segLen;
+    }
 }
 }
 
@@ -542,64 +680,87 @@ Java_com_galleryai_hncs_HncsRaw_decodeDngLinear16(JNIEnv *env, jobject, jstring 
     const float baselineEv = pr.imgdata.idata.dng_version && std::isfinite(baseline) &&
                              baseline >= -16.0f && baseline <= 16.0f ? baseline : 0.0f;
     const auto &meter = pr.imgdata.other;
-    const double aperture = meter.aperture, shutter = meter.shutter, iso = meter.iso_speed;
+    double aperture = meter.aperture, shutter = meter.shutter, iso = meter.iso_speed;
+    fillThumbExif(pr, aperture, shutter, iso);
     const float ev100 = aperture > 0 && shutter > 0 && iso > 0
                         ? (float) (std::log2(aperture * aperture / shutter) - std::log2(iso / 100.0))
                         : NAN;
-    if (correctDng) pr.enableDngCorrections();
+    pr.enableNeutralDemosaic(correctDng);
 
     if (pr.dcraw_process() != LIBRAW_SUCCESS) return nullptr;
     int err = 0;
     libraw_processed_image_t *img = pr.dcraw_make_mem_image(&err);
+    const float headroomOut = pr.linearHeadroom();
+    // Release LibRaw's full-res internal buffers (can exceed 400MB on 50MP DNG)
+    // immediately after dcraw_make_mem_image creates the standalone bitmap copy.
+    pr.recycle();
     if (!img || img->type != LIBRAW_IMAGE_BITMAP || img->colors != 3 || img->bits != 16) {
         if (img) LibRaw::dcraw_clear_mem(img);
         return nullptr;
     }
     const int sw = (int) img->width, sh = (int) img->height;
-    const unsigned short *src = (const unsigned short *) img->data;
-    if (awbSamples && env->GetArrayLength(awbSamples) > 0) {
-        sampleM9Awb(env, awbSamples, src, sw, sh, flip);
-        if (!env->ExceptionCheck() && env->GetArrayLength(awbSamples) > 1) {
-            sampleTyp240Awb(env, awbSamples, src, sw, sh, flip);
-        }
-        if (env->ExceptionCheck()) {
-            LibRaw::dcraw_clear_mem(img);
-            return nullptr;
-        }
-    }
-
-    int dw = sw, dh = sh;
-    if (longEdge > 0 && (sw > longEdge || sh > longEdge)) {
-        const float k = (float) longEdge / (float) (sw > sh ? sw : sh);
-        dw = (int) (sw * k + 0.5f);
-        dh = (int) (sh * k + 0.5f);
-        if (dw < 1) dw = 1;
-        if (dh < 1) dh = 1;
-    }
-
-    const long outCount = (long) dw * dh * 3;
-    jshortArray outArray = env->NewShortArray(outCount);
-    if (!outArray) {
+    if (sw <= 0 || sh <= 0) {
         LibRaw::dcraw_clear_mem(img);
         return nullptr;
     }
-    std::vector<unsigned short> buf;
-    const unsigned short *outPix;
-    long outN;
-    if (dw == sw && dh == sh) {
-        outPix = src;
-        outN = (long) sw * sh * 3;
-    } else {
-        buf.resize((size_t) dw * dh * 3);
-        hncs::downscaleRGB<unsigned short>(src, sw, sh, buf.data(), dw, dh, 65535);
-        outPix = buf.data();
-        outN = (long) dw * dh * 3;
-    }
+    int dw = sw, dh = sh;
+    jshortArray outArray = nullptr;
+    try {
+        const unsigned short *src = (const unsigned short *) img->data;
+        if (awbSamples && env->GetArrayLength(awbSamples) > 0) {
+            sampleM9Awb(env, awbSamples, src, sw, sh, flip);
+            if (!env->ExceptionCheck() && env->GetArrayLength(awbSamples) > 1) {
+                sampleTyp240Awb(env, awbSamples, src, sw, sh, flip);
+            }
+            if (!env->ExceptionCheck() && env->GetArrayLength(awbSamples) > 2) {
+                sampleM10rAwb(env, awbSamples, src, sw, sh, flip);
+            }
+            if (env->ExceptionCheck()) {
+                LibRaw::dcraw_clear_mem(img);
+                return nullptr;
+            }
+        }
 
-    // 一次性拷进去（GetShortArrayRegion 会做字节序无关的 jshort 转换）
-    env->SetShortArrayRegion(outArray, 0, outN,
-                             reinterpret_cast<const jshort *>(outPix));
-    LibRaw::dcraw_clear_mem(img);
+        if (longEdge > 0 && (sw > longEdge || sh > longEdge)) {
+            const float k = (float) longEdge / (float) (sw > sh ? sw : sh);
+            dw = (int) (sw * k + 0.5f);
+            dh = (int) (sh * k + 0.5f);
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+        }
+
+        const long outCount = (long) dw * dh * 3;
+        std::vector<unsigned short> buf;
+        const unsigned short *outPix;
+        long outN;
+        if (dw == sw && dh == sh) {
+            outPix = src;
+            outN = (long) sw * sh * 3;
+        } else {
+            buf.resize((size_t) dw * dh * 3);
+            hncs::downscaleRGB<unsigned short>(src, sw, sh, buf.data(), dw, dh, 65535);
+            // Drop full-res img (up to ~300MB) before allocating the JNI array.
+            LibRaw::dcraw_clear_mem(img);
+            img = nullptr;
+            outPix = buf.data();
+            outN = (long) dw * dh * 3;
+        }
+
+        outArray = env->NewShortArray(outCount);
+        if (!outArray) {
+            if (img) LibRaw::dcraw_clear_mem(img);
+            return nullptr;
+        }
+        env->SetShortArrayRegion(outArray, 0, outN,
+                                 reinterpret_cast<const jshort *>(outPix));
+        if (img) {
+            LibRaw::dcraw_clear_mem(img);
+            img = nullptr;
+        }
+    } catch (const std::bad_alloc &) {
+        if (img) LibRaw::dcraw_clear_mem(img);
+        return nullptr;
+    }
 
     if (jdims) {
         jint dims[2] = {dw, dh};
@@ -607,7 +768,7 @@ Java_com_galleryai_hncs_HncsRaw_decodeDngLinear16(JNIEnv *env, jobject, jstring 
     }
     if (jmeta) {
         jfloat meta[] = {camMul[0], camMul[1], camMul[2], camMul[3],
-                        black, white, (float) flip, (float) colors, baselineEv, pr.linearHeadroom(), ev100};
+                        black, white, (float) flip, (float) colors, baselineEv, headroomOut, ev100};
         env->SetFloatArrayRegion(jmeta, 0, std::min<jsize>(11, env->GetArrayLength(jmeta)), meta);
     }
     return outArray;
@@ -1078,4 +1239,227 @@ Java_com_galleryai_hncs_HncsRaw_encodeJpeg444(JNIEnv *env, jobject, jobject jbit
     AndroidBitmap_unlockPixels(env, jbitmap);
     env->ReleaseStringUTFChars(jpath, path);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_galleryai_hncs_HncsRaw_nativePing(JNIEnv *, jobject) {
+    filmfast::tables();
+    return 1;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_galleryai_hncs_HncsRaw_fotuRenderCameraBand(
+    JNIEnv *env, jobject,
+    jshortArray jcam, jint startPixel, jint count,
+    jfloatArray jcamToPp, jfloatArray jppToSrgb,
+    jfloatArray jsrcHueSat, jintArray jsrcDims, jboolean srcSrgb,
+    jfloat kScene,
+    jfloatArray jlattice, jint latticeN,
+    jintArray joutPixels
+) {
+    if (!jcam || !jcamToPp || !jppToSrgb || !jlattice || !joutPixels || count <= 0 || latticeN < 2) {
+        return JNI_FALSE;
+    }
+    try {
+        float camToPp[9], ppToSrgb[9];
+        env->GetFloatArrayRegion(jcamToPp, 0, 9, camToPp);
+        env->GetFloatArrayRegion(jppToSrgb, 0, 9, ppToSrgb);
+
+        int dims[3] = {0, 0, 0};
+        std::vector<float> srcHsm;
+        if (jsrcHueSat && jsrcDims && env->GetArrayLength(jsrcDims) >= 3) {
+            const jsize hsmLen = env->GetArrayLength(jsrcHueSat);
+            if (hsmLen > 0) {
+                env->GetIntArrayRegion(jsrcDims, 0, 3, dims);
+                srcHsm.resize(static_cast<size_t>(hsmLen));
+                env->GetFloatArrayRegion(jsrcHueSat, 0, hsmLen, srcHsm.data());
+            }
+        }
+        const jsize latLen = env->GetArrayLength(jlattice);
+        if (latLen < latticeN * latticeN * latticeN * 3) return JNI_FALSE;
+        std::vector<float> lattice(static_cast<size_t>(latLen));
+        env->GetFloatArrayRegion(jlattice, 0, latLen, lattice.data());
+
+        const auto &tab = filmfast::tables();
+        const float *hsmPtr = srcHsm.empty() ? nullptr : srcHsm.data();
+        const bool applySrgb = (srcSrgb == JNI_TRUE);
+        constexpr int kChunk = 8192;
+        std::vector<jshort> camBuf(static_cast<size_t>(kChunk) * 3);
+        std::vector<jint> outBuf(static_cast<size_t>(kChunk));
+
+        int done = 0;
+        while (done < count) {
+            const int n = std::min(kChunk, count - done);
+            const jsize srcOff = static_cast<jsize>(startPixel + done) * 3;
+            env->GetShortArrayRegion(jcam, srcOff, n * 3, camBuf.data());
+            for (int i = 0; i < n; ++i) {
+                const float r = static_cast<uint16_t>(camBuf[i * 3]) * (1.0f / 65535.0f);
+                const float g = static_cast<uint16_t>(camBuf[i * 3 + 1]) * (1.0f / 65535.0f);
+                const float b = static_cast<uint16_t>(camBuf[i * 3 + 2]) * (1.0f / 65535.0f);
+                float p0 = std::max(0.0f, camToPp[0] * r + camToPp[1] * g + camToPp[2] * b);
+                float p1 = std::max(0.0f, camToPp[3] * r + camToPp[4] * g + camToPp[5] * b);
+                float p2 = std::max(0.0f, camToPp[6] * r + camToPp[7] * g + camToPp[8] * b);
+                if (hsmPtr) {
+                    filmfast::applyHsmInPlace(p0, p1, p2, hsmPtr, dims[0], dims[1], dims[2], applySrgb);
+                }
+                const float c0 = filmfast::sceneToAxis(p0 * kScene);
+                const float c1 = filmfast::sceneToAxis(p1 * kScene);
+                const float c2 = filmfast::sceneToAxis(p2 * kScene);
+                outBuf[i] = filmfast::evalLatticePixel(c0, c1, c2, lattice.data(), latticeN, ppToSrgb, tab);
+            }
+            env->SetIntArrayRegion(joutPixels, startPixel + done, n, outBuf.data());
+            done += n;
+        }
+        return JNI_TRUE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_galleryai_hncs_HncsRaw_fotuEvalLatticeSrgbBand(
+    JNIEnv *env, jobject,
+    jfloatArray jcodeRgb, jint count,
+    jfloatArray jppToSrgb,
+    jfloatArray jlattice, jint latticeN,
+    jintArray joutPixels, jint dstOffset
+) {
+    if (!jcodeRgb || !jppToSrgb || !jlattice || !joutPixels || count <= 0 || latticeN < 2) {
+        return JNI_FALSE;
+    }
+    try {
+        float ppToSrgb[9];
+        env->GetFloatArrayRegion(jppToSrgb, 0, 9, ppToSrgb);
+        const jsize latLen = env->GetArrayLength(jlattice);
+        if (latLen < latticeN * latticeN * latticeN * 3) return JNI_FALSE;
+        std::vector<float> lattice(static_cast<size_t>(latLen));
+        env->GetFloatArrayRegion(jlattice, 0, latLen, lattice.data());
+
+        const auto &tab = filmfast::tables();
+        constexpr int kChunk = 8192;
+        std::vector<jfloat> codeBuf(static_cast<size_t>(kChunk) * 3);
+        std::vector<jint> outBuf(static_cast<size_t>(kChunk));
+
+        int done = 0;
+        while (done < count) {
+            const int n = std::min(kChunk, count - done);
+            env->GetFloatArrayRegion(jcodeRgb, done * 3, n * 3, codeBuf.data());
+            for (int i = 0; i < n; ++i) {
+                const float *c = &codeBuf[i * 3];
+                outBuf[i] = filmfast::evalLatticePixel(c[0], c[1], c[2], lattice.data(), latticeN, ppToSrgb, tab);
+            }
+            env->SetIntArrayRegion(joutPixels, dstOffset + done, n, outBuf.data());
+            done += n;
+        }
+        return JNI_TRUE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_galleryai_hncs_HncsRaw_oppoTrilinearBand(
+    JNIEnv *env, jobject,
+    jfloatArray jlut, jint size,
+    jfloatArray jsrc, jint startPixel, jint count,
+    jfloatArray jout
+) {
+    if (!jlut || !jsrc || !jout || size < 2 || count <= 0) return JNI_FALSE;
+    try {
+        const jsize lutLen = env->GetArrayLength(jlut);
+        if (lutLen < size * size * size * 3) return JNI_FALSE;
+        std::vector<float> lut(static_cast<size_t>(lutLen));
+        env->GetFloatArrayRegion(jlut, 0, lutLen, lut.data());
+
+        const int s2 = size * size;
+        const int vol = s2 * size;
+        const float maxIdx = static_cast<float>(size - 1);
+        constexpr int kChunk = 8192;
+        std::vector<jfloat> buf(static_cast<size_t>(kChunk) * 3);
+
+        int done = 0;
+        while (done < count) {
+            const int n = std::min(kChunk, count - done);
+            const jsize off = static_cast<jsize>(startPixel + done) * 3;
+            env->GetFloatArrayRegion(jsrc, off, n * 3, buf.data());
+            for (int i = 0; i < n; ++i) {
+                const int o = i * 3;
+                const float x = std::clamp(buf[o], 0.0f, 1.0f) * maxIdx;
+                const float y = std::clamp(buf[o + 1], 0.0f, 1.0f) * maxIdx;
+                const float z = std::clamp(buf[o + 2], 0.0f, 1.0f) * maxIdx;
+                const int ix = std::clamp(static_cast<int>(x), 0, size - 2);
+                const int iy = std::clamp(static_cast<int>(y), 0, size - 2);
+                const int iz = std::clamp(static_cast<int>(z), 0, size - 2);
+                const float fx = x - ix, fy = y - iy, fz = z - iz;
+                // lut layout matches OppoKernel.composeLmt: planar [c][b][g][r]
+                const int b000 = iz * s2 + iy * size + ix;
+                const int b100 = b000 + 1;
+                const int b010 = b000 + size;
+                const int b110 = b010 + 1;
+                const int b001 = b000 + s2;
+                const int b101 = b001 + 1;
+                const int b011 = b010 + s2;
+                const int b111 = b011 + 1;
+                for (int c = 0; c < 3; ++c) {
+                    const float *plane = lut.data() + static_cast<size_t>(c) * vol;
+                    const float c00 = plane[b000] * (1.0f - fx) + plane[b100] * fx;
+                    const float c10 = plane[b010] * (1.0f - fx) + plane[b110] * fx;
+                    const float c01 = plane[b001] * (1.0f - fx) + plane[b101] * fx;
+                    const float c11 = plane[b011] * (1.0f - fx) + plane[b111] * fx;
+                    const float c0 = c00 * (1.0f - fy) + c10 * fy;
+                    const float c1 = c01 * (1.0f - fy) + c11 * fy;
+                    buf[o + c] = c0 * (1.0f - fz) + c1 * fz;
+                }
+            }
+            env->SetFloatArrayRegion(jout, off, n * 3, buf.data());
+            done += n;
+        }
+        return JNI_TRUE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_galleryai_hncs_HncsRaw_oppoFinishStripBand(
+    JNIEnv *env, jobject,
+    jfloatArray jsdrP3, jint width, jint rows,
+    jfloatArray jp3ToSrgb,
+    jintArray joutPixels, jint dstOffset
+) {
+    if (!jsdrP3 || !jp3ToSrgb || !joutPixels || width <= 0 || rows <= 0) return JNI_FALSE;
+    try {
+        float m[9];
+        env->GetFloatArrayRegion(jp3ToSrgb, 0, 9, m);
+        const int total = width * rows;
+        constexpr int kChunk = 8192;
+        std::vector<jfloat> inBuf(static_cast<size_t>(kChunk) * 3);
+        std::vector<jint> outBuf(static_cast<size_t>(kChunk));
+        int done = 0;
+        while (done < total) {
+            const int n = std::min(kChunk, total - done);
+            env->GetFloatArrayRegion(jsdrP3, done * 3, n * 3, inBuf.data());
+            for (int i = 0; i < n; ++i) {
+                const int o = i * 3;
+                const float rr = filmfast::srgbEotfHdrt(inBuf[o]);
+                const float gg = filmfast::srgbEotfHdrt(inBuf[o + 1]);
+                const float bb = filmfast::srgbEotfHdrt(inBuf[o + 2]);
+                const float lr = std::clamp(m[0] * rr + m[1] * gg + m[2] * bb, 0.0f, 1.0f);
+                const float lg = std::clamp(m[3] * rr + m[4] * gg + m[5] * bb, 0.0f, 1.0f);
+                const float lb = std::clamp(m[6] * rr + m[7] * gg + m[8] * bb, 0.0f, 1.0f);
+                const float er = filmfast::srgbEncode(lr);
+                const float eg = filmfast::srgbEncode(lg);
+                const float eb = filmfast::srgbEncode(lb);
+                const int r8 = std::clamp(static_cast<int>(er * 255.0f + 0.5f), 0, 255);
+                const int g8 = std::clamp(static_cast<int>(eg * 255.0f + 0.5f), 0, 255);
+                const int b8 = std::clamp(static_cast<int>(eb * 255.0f + 0.5f), 0, 255);
+                outBuf[i] = static_cast<jint>(0xFF000000u | (static_cast<uint32_t>(r8) << 16) | (static_cast<uint32_t>(g8) << 8) | static_cast<uint32_t>(b8));
+            }
+            env->SetIntArrayRegion(joutPixels, dstOffset + done, n, outBuf.data());
+            done += n;
+        }
+        return JNI_TRUE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
 }

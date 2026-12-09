@@ -44,7 +44,32 @@ class MediaStoreThumbFetcher(
         // Coil 2.7 的 Size 分量是 Dimension(value class),未定义时取 0 回退
         val w = options.size.width.pxOrElse { 0 }
         val h = options.size.height.pxOrElse { 0 }
-        if (w <= 0 || w > MAX_THUMB_SIZE || h > MAX_THUMB_SIZE) return null
+        val fullPreview = options.parameters.value<Boolean>(FULL_PREVIEW_PARAM) == true
+        if (!fullPreview && (w <= 0 || h <= 0)) return null
+        val raw = isDng()
+        // 非 RAW 的查看器大图或超过网格阈值时交给 Coil 原图解码器；
+        // DNG 在查看器尺寸走内嵌全尺寸 JPEG / 原图解码，避免系统缩略图低清模糊。
+        if (!raw && (fullPreview || w > MAX_THUMB_SIZE || h > MAX_THUMB_SIZE)) return null
+        if (raw && (fullPreview || w > MAX_THUMB_SIZE || h > MAX_THUMB_SIZE)) {
+            val targetW = w.takeIf { it > 0 } ?: MAX_RAW_SIZE
+            val targetH = h.takeIf { it > 0 } ?: MAX_RAW_SIZE
+            val fullBmp = runCatching {
+                withContext(ThumbFetchDispatchers.visible) {
+                    DngPreviewLoader.decode(options.context, data, targetW, targetH)
+                }
+            }.getOrNull()
+            if (fullBmp != null) {
+                return DrawableResult(
+                    drawable = BitmapDrawable(options.context.resources, fullBmp),
+                    isSampled = true,
+                    dataSource = DataSource.DISK,
+                )
+            }
+        }
+        val rotation = RawOrientation.rotationFor(options.context, data)
+        val maxSize = if (raw) MAX_RAW_SIZE else MAX_THUMB_SIZE
+        val tw = (if (w > 0) w else maxSize).coerceAtMost(maxSize)
+        val th = (if (h > 0) h else maxSize).coerceAtMost(maxSize)
         // 队列分流:预热请求(带 prefetch 参数,见 PhotosScreen 双层预热)进单线程
         // 队列排队;用户可见请求(网格直出/停稳补齐/查看器)走 IO——
         // 停稳补齐不再排在几十个预热请求后面(Coil 2.7 无 per-request priority,
@@ -59,11 +84,13 @@ class MediaStoreThumbFetcher(
                 val ctx: Context = options.context
                 val bmp = ctx.contentResolver.loadThumbnail(
                     data,
-                    Size(w, h.coerceAtLeast(1)),
+                    Size(tw, th.coerceAtLeast(1)),
                     null,
-                ) ?: return@withContext null
+                )
+                // DNG 预览补方向：provider 只对 JPEG 烘焙过方向
+                val oriented = RawOrientation.apply(bmp, rotation)
                 DrawableResult(
-                    drawable = BitmapDrawable(ctx.resources, bmp),
+                    drawable = BitmapDrawable(ctx.resources, oriented),
                     isSampled = true,
                     dataSource = DataSource.DISK,
                 )
@@ -89,9 +116,17 @@ class MediaStoreThumbFetcher(
         }
     }
 
-    private companion object {
-        /** 超过此边长视为查看器/大图请求,走原图解码保证画质。 */
-        const val MAX_THUMB_SIZE = 1024
+    /** 仅用于判断是否 DNG（查询结果已缓存，避免重复 binder 调用）。 */
+    private fun isDng(): Boolean = RawOrientation.isRaw(options.context, data)
+
+    companion object {
+        /** Explicit viewer request parameter so full-screen viewing bypasses cached grid thumbnails. */
+        const val FULL_PREVIEW_PARAM = "full_preview"
+
+        /** 超过此边长视为查看器/大图请求,走原图或 DNG 内嵌大图解码保证画质。 */
+        private const val MAX_THUMB_SIZE = 1024
+        /** DNG 原图/内嵌预览均不可用时回退 provider 缩略图的最大边长。 */
+        private const val MAX_RAW_SIZE = 2048
     }
 }
 

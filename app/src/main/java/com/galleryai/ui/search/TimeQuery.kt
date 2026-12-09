@@ -91,6 +91,14 @@ object TimeQuery {
             seasonRange(y, sm.first, sm.second, "${y}年${m.groupValues[2]}")
         }
         // 3) 相对词
+        consume(Regex("近\\s*7\\s*天|最近(一)?周|最近七天")) { _ ->
+            val s = today.minusDays(6)
+            rangeOf(s, today.plusDays(1), "近7天").let { Triple(it.first, it.second, "近7天") }
+        }
+        consume(Regex("近\\s*30\\s*天|最近(一)?(个)?月|最近三十天")) { _ ->
+            val s = today.minusDays(29)
+            rangeOf(s, today.plusDays(1), "近30天").let { Triple(it.first, it.second, "近30天") }
+        }
         consume(Regex("今天|今日")) { _ ->
             rangeOf(today, today.plusDays(1), "今天").let { Triple(it.first, it.second, "今天") }
         }

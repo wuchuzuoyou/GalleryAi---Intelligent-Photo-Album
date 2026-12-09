@@ -3,7 +3,7 @@
 import subprocess
 import time
 
-ADB = ["<home>/AppData/Local/Android/Sdk/platform-tools/adb.exe", "-s", "<device>"]
+ADB = ["<ANDROID_SDK>/platform-tools/adb.exe", "-s", "<device>"]
 
 
 def sh(cmd):

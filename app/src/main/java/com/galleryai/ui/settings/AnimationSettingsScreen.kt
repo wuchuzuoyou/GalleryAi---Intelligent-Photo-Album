@@ -1,33 +1,26 @@
 package com.galleryai.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.preference.RadioButtonPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.unit.sp
+import com.galleryai.ui.components.AppleChoiceRow
+import com.galleryai.ui.components.AppleDetailTopBar
+import com.galleryai.ui.components.AppleGroupedCard
+import com.galleryai.ui.components.AppleHairlineDivider
+import com.galleryai.ui.components.AppleSectionHeader
+import com.galleryai.ui.components.AppleSwitchRow
+import com.galleryai.ui.theme.AppleTheme
 
-/**
- * 动画设置(二级页,设置页「外观 → 动画设置」进入):
- * 转场动画总开关、速度倍率(快/标准/慢)、下拉关闭、翻页景深、网格补位。
- * 状态由 AppNavHost 持有并实时下发——本页只读写参数,改动即刻生效。
- */
 @Composable
 fun AnimationSettingsScreen(
     animEnabled: Boolean,
@@ -46,6 +39,7 @@ fun AnimationSettingsScreen(
     onSpringCascadeChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
+    val apple = AppleTheme.colors
     val speedLabel = when {
         animSpeed <= AnimationPrefs.SPEED_FAST -> "快"
         animSpeed <= AnimationPrefs.SPEED_STANDARD -> "标准"
@@ -55,58 +49,43 @@ fun AnimationSettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.surface)
+            .background(apple.groupedBackground),
     ) {
-        TopAppBar(
-            title = "动画",
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                    )
-                }
-            },
-        )
+        AppleDetailTopBar(title = "动画与动效", onBack = onBack)
 
         LazyColumn(
-            // 边缘到边后导航栏 insets 不会自动消费:固定 24dp 会让最后一项
-            // 压在手势条/三键导航下方,滚到底也露不出来
             modifier = Modifier.navigationBarsPadding(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item(key = "card_transition") {
-                SmallTitle(text = "转场")
-                Card(Modifier.padding(horizontal = 16.dp)) {
-                    SwitchPreference(
+                AppleSectionHeader("转场")
+                AppleGroupedCard {
+                    AppleSwitchRow(
                         title = "转场动画",
-                        summary = "照片开合与页面间的无缝缩放过渡；关闭后所有转场即时完成",
+                        subtitle = "照片开合与页面间的无缝缩放过渡；关闭后即时完成",
                         checked = animEnabled,
                         onCheckedChange = onAnimEnabledChanged,
                     )
                     if (animEnabled) {
-                        Text(
-                            text = "动画速度(当前：$speedLabel)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        )
-                        RadioButtonPreference(
+                        AppleHairlineDivider()
+                        AppleSectionHeader("动画速度（当前：$speedLabel）", Modifier.padding(top = 0.dp))
+                        AppleChoiceRow(
                             title = "快",
-                            summary = "节奏明快(0.6×)，适合习惯快速操作",
+                            subtitle = "节奏明快（0.6×），适合高频快速操作",
                             selected = animSpeed == AnimationPrefs.SPEED_FAST,
                             onClick = { onAnimSpeedChanged(AnimationPrefs.SPEED_FAST) },
                         )
-                        RadioButtonPreference(
+                        AppleHairlineDivider()
+                        AppleChoiceRow(
                             title = "标准",
-                            summary = "OPPO 相册同款节奏(1.0×，推荐)",
+                            subtitle = "流畅自然（1.0×，推荐）",
                             selected = animSpeed == AnimationPrefs.SPEED_STANDARD,
                             onClick = { onAnimSpeedChanged(AnimationPrefs.SPEED_STANDARD) },
                         )
-                        RadioButtonPreference(
+                        AppleHairlineDivider()
+                        AppleChoiceRow(
                             title = "慢",
-                            summary = "更从容的过渡(1.5×)，动画更明显",
+                            subtitle = "从容优雅（1.5×），过渡细节更易察觉",
                             selected = animSpeed == AnimationPrefs.SPEED_SLOW,
                             onClick = { onAnimSpeedChanged(AnimationPrefs.SPEED_SLOW) },
                         )
@@ -115,17 +94,18 @@ fun AnimationSettingsScreen(
             }
 
             item(key = "card_viewer") {
-                SmallTitle(text = "照片查看器")
-                Card(Modifier.padding(horizontal = 16.dp)) {
-                    SwitchPreference(
+                AppleSectionHeader("照片查看器")
+                AppleGroupedCard {
+                    AppleSwitchRow(
                         title = "下拉关闭",
-                        summary = "未放大时向下拖动照片即可关闭查看器",
+                        subtitle = "未放大时向下轻拖照片即可回到图库",
                         checked = dragCloseEnabled,
                         onCheckedChange = onDragCloseChanged,
                     )
-                    SwitchPreference(
+                    AppleHairlineDivider()
+                    AppleSwitchRow(
                         title = "翻页景深",
-                        summary = "左右翻页时非当前照片轻微缩小并压暗",
+                        subtitle = "左右翻页时非当前照片轻微缩退并柔暗",
                         checked = pageDepthEnabled,
                         onCheckedChange = onPageDepthChanged,
                     )
@@ -133,24 +113,25 @@ fun AnimationSettingsScreen(
             }
 
             item(key = "card_grid") {
-                SmallTitle(text = "网格")
-                Card(Modifier.padding(horizontal = 16.dp)) {
-                    SwitchPreference(
+                AppleSectionHeader("照片网格")
+                AppleGroupedCard {
+                    AppleSwitchRow(
                         title = "删除补位动画",
-                        summary = "删除照片后其余照片平滑滑动补位(OPPO 相册参数)",
+                        subtitle = "删除照片后其余照片平滑滑动补位",
                         checked = gridPlacementEnabled,
                         onCheckedChange = onGridPlacementChanged,
                     )
-                    SwitchPreference(
+                    AppleHairlineDivider()
+                    AppleSwitchRow(
                         title = "滚动入场交错",
-                        summary = "滑动时新进入视口的照片逐格自下而上滑入并带轻微回弹" +
-                            "(Spring Cascade)；快甩和拖动快滚条时不播放",
+                        subtitle = "滑动时新进入视口的照片轻弹入场",
                         checked = springCascadeEnabled,
                         onCheckedChange = onSpringCascadeChanged,
                     )
-                    SwitchPreference(
+                    AppleHairlineDivider()
+                    AppleSwitchRow(
                         title = "标题栏渐变模糊",
-                        summary = "照片页内容滚入大标题区时被模糊并渐隐(iOS 式)；关闭后退回不透明顶栏",
+                        subtitle = "内容滚入大标题区时触发高斯模糊与渐隐",
                         checked = titleBlurEnabled,
                         onCheckedChange = onTitleBlurChanged,
                     )
@@ -158,15 +139,12 @@ fun AnimationSettingsScreen(
             }
 
             item(key = "card_note") {
-                SmallTitle(text = "说明")
-                Card(Modifier.padding(horizontal = 16.dp)) {
+                Box(Modifier.padding(horizontal = 24.dp, vertical = 14.dp)) {
                     Text(
-                        text = "转场曲线为 OPPO 相册同款十阶多项式插值器；速度档位按倍率" +
-                            "缩放全部动画时长(快 0.6× / 标准 1.0× / 慢 1.5×)。" +
-                            "系统开发者选项「动画时长缩放」会与本设置叠加。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        text = "速度档位按倍率缩放全局动画时长（0.6× / 1.0× / 1.5×）。系统开发者选项中的「动画时长缩放」会与之叠加。",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = apple.secondaryLabel,
                     )
                 }
             }

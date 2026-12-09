@@ -11,6 +11,10 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -69,6 +73,10 @@ fun AppNavHost() {
     }
     var adaptiveGrip by remember {
         mutableStateOf(com.galleryai.ui.settings.BottomBarPrefs.adaptiveGrip(context))
+    }
+    // 照片页底部渐进模糊(独立开关;自适应握持开启时强制不可用)
+    var bottomFade by remember {
+        mutableStateOf(com.galleryai.ui.settings.BottomBarPrefs.bottomFade(context))
     }
     // 超动态显示(小米相册式 HDR/XDR):查看 Ultra HDR 照片时的窗口 HDR 模式开关
     var hdrXdr by remember {
@@ -139,9 +147,30 @@ fun AppNavHost() {
                         NavHost(navController = navController, startDestination = "main") {
                         composable(
                             route = "main",
-                            // 查看器覆盖在照片流之上(共享元素飞行期间照片流保持原位)
-                            exitTransition = { androidx.compose.animation.ExitTransition.None },
-                            popEnterTransition = { EnterTransition.None },
+                            // 打开查看器时保持原地(共享元素飞行不重影);进入相册/收藏/设置时轻微左推+微缩营造景深感
+                            exitTransition = {
+                                val target = targetState.destination.route ?: ""
+                                if (target.startsWith("viewer/")) {
+                                    ExitTransition.None
+                                } else if (animEnabled) {
+                                    slideOutHorizontally(com.galleryai.ui.theme.MotionSpec.page(animSpeed)) { -(it * 0.22f).toInt() } +
+                                        scaleOut(com.galleryai.ui.theme.MotionSpec.page(animSpeed), targetScale = 0.96f)
+                                } else {
+                                    ExitTransition.None
+                                }
+                            },
+                            popEnterTransition = {
+                                val from = initialState.destination.route ?: ""
+                                if (from.startsWith("viewer/")) {
+                                    EnterTransition.None
+                                } else if (animEnabled) {
+                                    slideInHorizontally(com.galleryai.ui.theme.MotionSpec.page(animSpeed)) { -(it * 0.22f).toInt() } +
+                                        scaleIn(com.galleryai.ui.theme.MotionSpec.page(animSpeed), initialScale = 0.96f) +
+                                        fadeIn(com.galleryai.ui.theme.MotionSpec.content())
+                                } else {
+                                    EnterTransition.None
+                                }
+                            },
                         ) {
                             CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
                                 MainScreen(
@@ -161,6 +190,7 @@ fun AppNavHost() {
                                     barStyle = barStyle,
                                     tweaks = barTweaks,
                                     adaptiveGrip = adaptiveGrip,
+                                    bottomFadeBlur = bottomFade,
                                     showAlbumCovers = albumCovers,
                                     defaultLayout = defaultLayout,
                                     gridPlacement = gridPlacementEnabled,
@@ -172,6 +202,7 @@ fun AppNavHost() {
                                     titleBlur = titleBlurEnabled,
                                     springCascade = springCascadeEnabled,
                                     animSpeed = animSpeed,
+                                    animEnabled = animEnabled,
                                 )
                             }
                         }
@@ -198,14 +229,11 @@ fun AppNavHost() {
                             val uriStr = entry.arguments?.getString("itemUri") ?: ""
                             if (uriStr.isEmpty()) return@composable
                             CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
-                                // 路由容器铺主题 background 色:打开照片转场的最初百余毫秒,
-                                // 查看器内部背景层还在渐入(bgAlpha 0→1),若下层为空/深色就会
-                                // 透出"照片四周黑框"(实测该阶段全屏亮度 0.2 纯黑)。
-                                // 这里给下层一个与网格同色系的底色,透出即为主题色,观感连续。
+                                // main 路由 exitTransition 已置为 None，下层画面全程维持可见，
+                                // 交由 PhotoViewerScreen 内部 bgAlpha 与 sharedBounds 同步渐变揭示，
+                                // 避免第 0 帧直接压上不透明白底造成白屏闪烁。
                                 androidx.compose.foundation.layout.Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.background),
+                                    modifier = Modifier.fillMaxSize(),
                                 ) {
                                 PhotoViewerScreen(
                                     itemId = Uri.decode(uriStr),
@@ -231,18 +259,19 @@ fun AppNavHost() {
                                 navArgument("bucketId") { type = NavType.LongType },
                                 navArgument("albumName") { type = NavType.StringType },
                             ),
-                            exitTransition = { androidx.compose.animation.ExitTransition.None },
+                            // 向内打开照片查看器保持 None，确保网格缩略图共享元素无缝飞出
+                            exitTransition = { ExitTransition.None },
                             popEnterTransition = { EnterTransition.None },
-                            // OPPO seamless 页面转场(报告 1.3):容器级飞行由相册卡↔详情页
-                            // 的 sharedBounds 驱动(380/320ms,随速度倍率),路由只负责内容
-                            // 交叉淡化,与 OPPO p620/s620 前景淡入淡出 200ms 同参
+                            // Apple / HyperOS 空间右推转场：无文本拉伸畸变、无半途淡出断层，网格/列表入口一致顺滑
                             enterTransition = {
-                                if (animEnabled) fadeIn(tween((200 * animSpeed).toInt()))
-                                else EnterTransition.None
+                                if (animEnabled) {
+                                    slideInHorizontally(com.galleryai.ui.theme.MotionSpec.page(animSpeed)) { it }
+                                } else EnterTransition.None
                             },
                             popExitTransition = {
-                                if (animEnabled) fadeOut(tween((200 * animSpeed).toInt()))
-                                else ExitTransition.None
+                                if (animEnabled) {
+                                    slideOutHorizontally(com.galleryai.ui.theme.MotionSpec.page(animSpeed)) { it }
+                                } else ExitTransition.None
                             },
                         ) { entry ->
                             val args = entry.arguments!!
@@ -263,16 +292,17 @@ fun AppNavHost() {
 
                         composable(
                             route = "favorites",
-                            exitTransition = { androidx.compose.animation.ExitTransition.None },
+                            exitTransition = { ExitTransition.None },
                             popEnterTransition = { EnterTransition.None },
-                            // 收藏卡 ↔ 收藏页 seamless(同相册详情,随速度倍率)
                             enterTransition = {
-                                if (animEnabled) fadeIn(tween((200 * animSpeed).toInt()))
-                                else EnterTransition.None
+                                if (animEnabled) {
+                                    slideInHorizontally(com.galleryai.ui.theme.MotionSpec.page(animSpeed)) { it }
+                                } else EnterTransition.None
                             },
                             popExitTransition = {
-                                if (animEnabled) fadeOut(tween((200 * animSpeed).toInt()))
-                                else ExitTransition.None
+                                if (animEnabled) {
+                                    slideOutHorizontally(com.galleryai.ui.theme.MotionSpec.page(animSpeed)) { it }
+                                } else ExitTransition.None
                             },
                         ) {
                             CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
@@ -318,6 +348,11 @@ fun AppNavHost() {
                                     com.galleryai.ui.settings.BottomBarPrefs.setAdaptiveGrip(context, it)
                                     adaptiveGrip = it
                                 },
+                                bottomFade = bottomFade,
+                                onBottomFadeChanged = {
+                                    com.galleryai.ui.settings.BottomBarPrefs.setBottomFade(context, it)
+                                    bottomFade = it
+                                },
                                 hdrXdr = hdrXdr,
                                 onHdrXdrChanged = {
                                     com.galleryai.ui.settings.BottomBarPrefs.setHdrXdr(context, it)
@@ -340,9 +375,6 @@ fun AppNavHost() {
                                     navController.navigate("settings/luts")
                                 },
                                 onOpenDcpLibrary = { navController.navigate("settings/dcp") },
-                                onOpenColorSettings = {
-                                    navController.navigate("settings/color")
-                                },
                                 onOpenGlassSettings = {
                                     navController.navigate("settings/glass")
                                 },
@@ -388,29 +420,6 @@ fun AppNavHost() {
                                     com.galleryai.ui.settings.BottomBarPrefs.setTweaks(context, it)
                                     barTweaks = it
                                 },
-                                onBack = { navController.popBackStack() },
-                            )
-                        }
-
-                        composable(
-                            route = "settings/color",
-                            // 与设置页同款推进转场(随速度倍率)
-                            enterTransition = {
-                                if (animEnabled) {
-                                    androidx.compose.animation.slideInHorizontally(
-                                        com.galleryai.ui.theme.MotionSpec.page(animSpeed)
-                                    ) { it } + fadeIn(com.galleryai.ui.theme.MotionSpec.page(animSpeed))
-                                } else EnterTransition.None
-                            },
-                            popExitTransition = {
-                                if (animEnabled) {
-                                    androidx.compose.animation.slideOutHorizontally(
-                                        com.galleryai.ui.theme.MotionSpec.page(animSpeed)
-                                    ) { it } + fadeOut(com.galleryai.ui.theme.MotionSpec.page(animSpeed))
-                                } else ExitTransition.None
-                            },
-                        ) {
-                            com.galleryai.ui.settings.ColorSettingsScreen(
                                 onBack = { navController.popBackStack() },
                             )
                         }

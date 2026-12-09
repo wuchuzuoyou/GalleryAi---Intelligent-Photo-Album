@@ -27,6 +27,99 @@ object FilmExport {
      */
     const val QUALITY = 100
 
+    /**
+     * Ultra HDR（JPEG_R）导出：主图仍走 4:4:4 q100，增益图单独编码后由 [UltraHdrWriter] 拼装。
+     *
+     * @param gain 半分辨率 RGB 增益图（值 = log(ratio)/ln5 × 255），长度 gw*gh*3
+     */
+    fun saveUltraHdr444(
+        context: Context,
+        bitmap: Bitmap,
+        gain: ByteArray,
+        gw: Int,
+        gh: Int,
+        displayName: String,
+        quality: Int = QUALITY,
+        exifSource: Uri? = null,
+    ): Uri? {
+        val gmPixels = IntArray(gw * gh)
+        for (i in 0 until gw * gh) {
+            val r = gain[i * 3].toInt() and 0xFF
+            val g = gain[i * 3 + 1].toInt() and 0xFF
+            val b = gain[i * 3 + 2].toInt() and 0xFF
+            gmPixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val gmBmp = Bitmap.createBitmap(gmPixels, gw, gh, Bitmap.Config.ARGB_8888)
+        val priTmp = File(context.cacheDir, "film_hdr_pri_${System.currentTimeMillis()}.jpg")
+        val gmTmp = File(context.cacheDir, "film_hdr_gm_${System.currentTimeMillis()}.jpg")
+        val outTmp = File(context.cacheDir, "film_hdr_out_${System.currentTimeMillis()}.jpg")
+        try {
+            if (!HncsRaw.encodeJpeg444(bitmap, quality, priTmp.absolutePath)) return null
+            // Exif 必须在 assemble 之前写进主图：MPF 的长度/偏移按主图字节数计算，
+            // 事后再插 Exif 会让增益图定位整体偏移。
+            if (exifSource != null) {
+                com.galleryai.composition.util.ImageUtils.inheritExifToFile(
+                    context, exifSource, priTmp, bitmap.width, bitmap.height,
+                )
+            }
+            if (!HncsRaw.encodeJpeg444(gmBmp, 90, gmTmp.absolutePath)) return null
+            val icc = runCatching { context.assets.open("film/srgb.icc").use { it.readBytes() } }.getOrNull()
+            val merged = UltraHdrWriter.assemble(priTmp.readBytes(), gmTmp.readBytes(), icc)
+            outTmp.writeBytes(merged)
+            android.util.Log.i(
+                "FilmExport",
+                "UltraHDR assembled: primary=${priTmp.length()} gain=${gmTmp.length()} total=${outTmp.length()}",
+            )
+            // 自检：用系统解码器回读，确认 JPEG_R 被平台识别（hasGainmap 为 false 说明结构不对）
+            runCatching {
+                val probe = android.graphics.BitmapFactory.decodeFile(outTmp.absolutePath)
+                val gm = probe?.gainmap
+                android.util.Log.i(
+                    "FilmExport",
+                    "UltraHDR self-check hasGainmap=${probe?.hasGainmap()} " +
+                        "contents=${gm?.gainmapContents?.width}x${gm?.gainmapContents?.height} " +
+                        "ratioMax=${gm?.ratioMax?.contentToString()} ratioMin=${gm?.ratioMin?.contentToString()} " +
+                        "gamma=${gm?.gamma?.contentToString()} dir=${gm?.gainmapDirection}",
+                )
+                probe?.recycle()
+            }.onFailure { android.util.Log.w("FilmExport", "UltraHDR self-check failed", it) }
+            return commit(context, outTmp, displayName)
+        } catch (t: Throwable) {
+            android.util.Log.w("FilmExport", "UltraHDR 组装失败，回退 SDR", t)
+            return saveJpeg444(context, bitmap, displayName, quality)
+        } finally {
+            priTmp.delete()
+            gmTmp.delete()
+            outTmp.delete()
+            gmBmp.recycle()
+        }
+    }
+
+    private fun commit(context: Context, tmp: File, displayName: String): Uri? {
+        if (!tmp.isFile || tmp.length() == 0L) return null
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GalleryAI")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val resolver = context.contentResolver
+        val uri = resolver.insert(collection, values) ?: return null
+        var committed = false
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                tmp.inputStream().use { it.copyTo(out) }
+            } ?: return null
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            committed = resolver.update(uri, values, null, null) > 0
+            return if (committed) uri else null
+        } finally {
+            if (!committed) runCatching { resolver.delete(uri, null, null) }
+        }
+    }
+
     fun saveJpeg444(
         context: Context,
         bitmap: Bitmap,

@@ -414,7 +414,7 @@ class ComposeEngine @Inject constructor(
             originalGaic = originalGaic,
             ctx = funnelCtx,
         )
-        val shortlistCap = if (gaicScores != null) ShortlistSelector.DEFAULT_MAX_SHORTLIST else 24
+        val shortlistCap = if (gaicScores != null) ShortlistSelector.DEFAULT_MAX_SHORTLIST else 30
         val shortlistIndices = ShortlistSelector.selectIndices(
             funnelList,
             originalAspect = originalAspect,
@@ -635,7 +635,7 @@ class ComposeEngine @Inject constructor(
         )
 
         val improved = scoredAll
-            .filter { it.finalScore > originalFinal }
+            .filter { it.finalScore > originalFinal && it.overallScore >= overall }
             .sortedByDescending(::rankScore)
         val slottedSuggestions = slotOutput.orderedIndices.mapIndexed { pos, idx ->
             val s = scoredAll[idx]
@@ -654,10 +654,12 @@ class ComposeEngine @Inject constructor(
             ).ifEmpty { selectDiverseSuggestions(improved, count = 3) }
         }
 
-        // M5.1 + Phase 3 荷兰角保护:仅在明显倾斜但未超 6° 安全拉直区间时强保拉直，避免把刻意斜拍拉平
+        // M5.1 + Phase 3 荷兰角保护:仅在明显倾斜但未超 6° 安全拉直区间，且拉直分不劣于原图时强保拉直
         val finalSuggestions = if (abs(tiltDegrees) in 2.5f..InscribedRectSolver.SAFE_MAX_ABS_DEG) {
             val target = -tiltDegrees
-            val straighten = rotatedSuggestions.minByOrNull { abs(it.rotationDegrees - target) }
+            val straighten = rotatedSuggestions
+                .filter { it.finalScore >= originalFinal && it.overallScore >= overall }
+                .minByOrNull { abs(it.rotationDegrees - target) }
             if (straighten != null && topSuggestions.none { abs(it.rotationDegrees - target) < 1.5f }) {
                 (listOf(
                     straighten.copy(
@@ -812,6 +814,7 @@ class ComposeEngine @Inject constructor(
             subjectAreaFraction = subjectBBox?.let { it.width() * it.height() },
             shadowClip = bstats.shadowClip,
             highlightClip = bstats.highlightClip,
+            hasViableCrop = finalSuggestions.isNotEmpty(),
         )
 
         // M4:热力图(16×16 @ 62%)已在窗口评分器中算好,这里取归一化结果
@@ -879,7 +882,7 @@ class ComposeEngine @Inject constructor(
                     faceBox = faceBoxLocal,
                     faceDir = faceDirLocal,
                     heatmap = heatmap,
-                    suggestions = finalSuggestions,
+                    suggestions = enrichedSuggestions,
                     lutRecommendations = lutRecommendations,
                     analysisEventId = -1L,
                     publishedAtMs = System.currentTimeMillis(),

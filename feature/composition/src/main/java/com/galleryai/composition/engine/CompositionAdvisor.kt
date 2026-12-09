@@ -95,6 +95,8 @@ class CompositionAdvisor @Inject constructor() {
         shadowClip: Float = 0f,
         /** 亮度高于 0.94 的像素占比(《摄影画面语言》亮部不失质感) */
         highlightClip: Float = 0f,
+        /** 是否存在至少一个优于原图的推荐裁剪方案（用于抑制“建议重拍”与下方推荐方案打架） */
+        hasViableCrop: Boolean = false,
     ): PhotoCritique {
         val placement = max(composition.ruleOfThirds, composition.goldenRatio)
         val sx = subjectX.coerceIn(0f, 1f)
@@ -286,7 +288,7 @@ class CompositionAdvisor @Inject constructor() {
             "技术质量" to composition.technicalQuality,
         )
         val failing = axes.filter { it.second < 0.45f }.joinToString("、") { it.first }
-        val verdict = CritiquePhrases.verdict(overall, failing)
+        val verdict = CritiquePhrases.verdict(overall, failing, hasViableCrop)
 
         return PhotoCritique(
             verdict = verdict,

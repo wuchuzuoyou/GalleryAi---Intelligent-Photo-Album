@@ -43,9 +43,9 @@ internal object FilmEdgeFringe {
                         pixels[index] = removePurple(pixel)
                         purpleSeeds.set(index)
                     }
-                } else if (g >= 105 && g - minOf(r, b) >= 13) {
+                } else if (g >= 105 && g - minOf(r, b) >= 13 && g >= b - 8) {
                     // 绿边不只表现为 G>R（对红欠佳的镜头）：G>B 的青绿偏移同属杂色，
-                    // removeGreen 内部会保护已偏低的通道，因此统一按 min(R,B) 口径判定。
+                    // 但必须排除正常蓝天（B 明显高于 G）在暗树枝边界处被误判并染成橙边。
                     val excess = greenExcess(rows, x, y, width, height, luma(pixel), g - minOf(r, b))
                     if (excess == 0) continue
                     val index = y * width + x
@@ -94,7 +94,7 @@ internal object FilmEdgeFringe {
                         removePurple(pixel)
                     } else {
                         val excess = g - minOf(r, b)
-                        if (excess < 10 || g < 112 || relativeLight < -14) continue
+                        if (excess < 10 || g < 112 || g < b - 8 || relativeLight < -14) continue
                         // Near the brighter side only; keep green in the
                         // darker leaf itself and leave a natural transition.
                         removeGreen(pixel, (excess - 7) * 3 / 4)

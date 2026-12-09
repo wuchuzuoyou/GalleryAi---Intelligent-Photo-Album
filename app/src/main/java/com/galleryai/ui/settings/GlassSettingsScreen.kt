@@ -7,28 +7,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.galleryai.ui.components.AppleDetailTopBar
+import com.galleryai.ui.components.AppleGroupedCard
+import com.galleryai.ui.components.AppleHairlineDivider
+import com.galleryai.ui.components.AppleSectionHeader
+import com.galleryai.ui.components.AppleSliderRow
+import com.galleryai.ui.components.AppleSwitchRow
+import com.galleryai.ui.theme.AppleTheme
 import kotlin.math.roundToInt
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.preference.SliderPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 玻璃效果调校(二级页,设置页「导航与底栏 → 玻璃效果调校」进入):
- * 模糊风格(半径/浓度)、液态玻璃栏体边缘(折射/边缘宽度/高光/色散)、
- * 选中药丸(染色/折射/描边)、通用(投影/色彩增强)。
- * 状态由 AppNavHost 持有、经设置页实时下发;本页只读写 [BottomBarPrefs.Tweaks]。
+ * Liquid Glass 效果调校（Apple HIG 分组卡片样式）。
  */
 @Composable
 fun GlassSettingsScreen(
@@ -37,44 +31,33 @@ fun GlassSettingsScreen(
     onBarTweaksChanged: (BottomBarPrefs.Tweaks) -> Unit,
     onBack: () -> Unit,
 ) {
+    val apple = AppleTheme.colors
     Column(
         Modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.surface)
+            .background(apple.groupedBackground),
     ) {
-        TopAppBar(
-            title = "玻璃效果调校",
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                    )
-                }
-            },
-        )
+        AppleDetailTopBar(title = "Liquid Glass 调校", onBack = onBack)
 
         LazyColumn(
-            // 边缘到边后导航栏 insets 不会自动消费:固定 24dp 会让最后一项
-            // 压在手势条/三键导航下方,滚到底也露不出来
             modifier = Modifier.navigationBarsPadding(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item(key = "card_blur") {
-                SmallTitle(text = "玻璃表面")
-                Card(Modifier.padding(horizontal = 16.dp)) {
-                    SliderPreference(
+                AppleSectionHeader("玻璃表面")
+                AppleGroupedCard {
+                    AppleSliderRow(
                         title = "模糊半径",
-                        summary = "玻璃雾度：数值越大磨砂感越强",
+                        subtitle = "玻璃雾度：数值越大磨砂感越强",
                         value = barTweaks.blurRadiusDp,
                         valueRange = 8f..28f,
                         valueText = "${barTweaks.blurRadiusDp.roundToInt()} dp",
                         onValueChange = { onBarTweaksChanged(barTweaks.copy(blurRadiusDp = it)) },
                     )
-                    SliderPreference(
+                    AppleHairlineDivider()
+                    AppleSliderRow(
                         title = "玻璃浓度",
-                        summary = "材质的着色强度",
+                        subtitle = "材质的着色遮蔽强度",
                         value = barTweaks.tintAlpha,
                         valueRange = 0.2f..0.85f,
                         valueText = "${(barTweaks.tintAlpha * 100).roundToInt()}%",
@@ -85,35 +68,38 @@ fun GlassSettingsScreen(
 
             if (barStyle == BottomBarPrefs.STYLE_LIQUID) {
                 item(key = "card_liquid_edge") {
-                    SmallTitle(text = "液态玻璃(栏体边缘)")
-                    Card(Modifier.padding(horizontal = 16.dp)) {
-                        SliderPreference(
+                    AppleSectionHeader("液态玻璃边缘透镜")
+                    AppleGroupedCard {
+                        AppleSliderRow(
                             title = "折射深度",
-                            summary = "底栏外缘的透镜位移强度",
+                            subtitle = "底栏外缘的透镜位移强度",
                             value = barTweaks.refractionDp,
                             valueRange = 4f..26f,
                             valueText = "${barTweaks.refractionDp.roundToInt()} dp",
                             onValueChange = { onBarTweaksChanged(barTweaks.copy(refractionDp = it)) },
                         )
-                        SliderPreference(
+                        AppleHairlineDivider()
+                        AppleSliderRow(
                             title = "边缘宽度",
-                            summary = "底栏外缘折射/高光带的相对宽度",
+                            subtitle = "底栏外缘折射/高光带的相对宽度",
                             value = barTweaks.edgeFraction,
                             valueRange = 0.06f..0.32f,
                             valueText = "${(barTweaks.edgeFraction * 100).roundToInt()}%",
                             onValueChange = { onBarTweaksChanged(barTweaks.copy(edgeFraction = it)) },
                         )
-                        SliderPreference(
+                        AppleHairlineDivider()
+                        AppleSliderRow(
                             title = "高光强度",
-                            summary = "玻璃表面定向高光亮度",
+                            subtitle = "玻璃表面定向高光亮度",
                             value = barTweaks.highlight,
                             valueRange = 0f..1.5f,
                             valueText = "%.1f".format(barTweaks.highlight),
                             onValueChange = { onBarTweaksChanged(barTweaks.copy(highlight = it)) },
                         )
-                        SwitchPreference(
+                        AppleHairlineDivider()
+                        AppleSwitchRow(
                             title = "边缘色散",
-                            summary = "折射边缘的红蓝光谱分离(色差效果)；关闭后折射更纯净",
+                            subtitle = "折射边缘的红蓝光谱分离；关闭后更纯净",
                             checked = barTweaks.dispersion,
                             onCheckedChange = { onBarTweaksChanged(barTweaks.copy(dispersion = it)) },
                         )
@@ -121,27 +107,29 @@ fun GlassSettingsScreen(
                 }
 
                 item(key = "card_pill") {
-                    SmallTitle(text = "选中药丸(蓝色玻璃按钮)")
-                    Card(Modifier.padding(horizontal = 16.dp)) {
-                        SliderPreference(
+                    AppleSectionHeader("选中胶囊")
+                    AppleGroupedCard {
+                        AppleSliderRow(
                             title = "染色浓度",
-                            summary = "药丸主色染色深浅：越高蓝色玻璃越明显",
+                            subtitle = "药丸主色染色深浅",
                             value = barTweaks.pillTintAlpha,
                             valueRange = 0.02f..0.6f,
                             valueText = "${(barTweaks.pillTintAlpha * 100).roundToInt()}%",
                             onValueChange = { onBarTweaksChanged(barTweaks.copy(pillTintAlpha = it)) },
                         )
-                        SliderPreference(
+                        AppleHairlineDivider()
+                        AppleSliderRow(
                             title = "折射强度",
-                            summary = "药丸透镜折射倍率：0 为纯磨砂，2 为强烈折射",
+                            subtitle = "药丸透镜折射倍率（0 为纯磨砂）",
                             value = barTweaks.pillLensScale,
                             valueRange = 0f..2f,
                             valueText = "%.1f×".format(barTweaks.pillLensScale),
                             onValueChange = { onBarTweaksChanged(barTweaks.copy(pillLensScale = it)) },
                         )
-                        SliderPreference(
+                        AppleHairlineDivider()
+                        AppleSliderRow(
                             title = "描边强度",
-                            summary = "药丸白色轮廓勾边：0 为无描边",
+                            subtitle = "药丸高光轮廓勾边",
                             value = barTweaks.pillBorderAlpha,
                             valueRange = 0f..1f,
                             valueText = "${(barTweaks.pillBorderAlpha * 100).roundToInt()}%",
@@ -152,20 +140,21 @@ fun GlassSettingsScreen(
             }
 
             item(key = "card_common") {
-                SmallTitle(text = "通用")
-                Card(Modifier.padding(horizontal = 16.dp)) {
-                    SliderPreference(
+                AppleSectionHeader("通用光学")
+                AppleGroupedCard {
+                    AppleSliderRow(
                         title = "投影强度",
-                        summary = "底栏悬浮投影的深浅；0 为无影贴地感",
+                        subtitle = "底栏悬浮投影的深浅；0 为无影",
                         value = barTweaks.shadowStrength,
                         valueRange = 0f..1.5f,
                         valueText = "%.1f×".format(barTweaks.shadowStrength),
                         onValueChange = { onBarTweaksChanged(barTweaks.copy(shadowStrength = it)) },
                     )
                     if (barStyle == BottomBarPrefs.STYLE_LIQUID) {
-                        SwitchPreference(
+                        AppleHairlineDivider()
+                        AppleSwitchRow(
                             title = "色彩增强",
-                            summary = "提升玻璃后内容的饱和度和对比",
+                            subtitle = "提升玻璃后内容的饱和度和对比",
                             checked = barTweaks.vibrancy,
                             onCheckedChange = { onBarTweaksChanged(barTweaks.copy(vibrancy = it)) },
                         )
@@ -175,11 +164,11 @@ fun GlassSettingsScreen(
 
             item(key = "tip") {
                 Text(
-                    text = "提示：玻璃效果由底栏背后内容实时采样，在色彩丰富的照片上最明显；" +
-                        "纯色背景(白底/黑底)下玻璃感天然较弱。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    text = "提示：Liquid Glass 由背后照片内容实时采样折射，在色彩丰富的图库上最明显。",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = apple.secondaryLabel,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
                 )
             }
         }

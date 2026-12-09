@@ -5,28 +5,32 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,34 +51,20 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** 横栏高 64dp(与 ReferenceBottomBar 内部一致)。 */
-internal val NavigationControlSize = 64.dp
-/** 竖栏宽 64dp = 横栏高,形变时"宽度"这一维不需变化,视觉上就是同一个胶囊转了个方向。 */
+/** 轻薄胶囊底栏高 54dp，与 iOS 26 分离式悬浮底座及侧边握持栏统一尺寸。 */
+internal val NavigationControlSize = 54.dp
 private val RailWidth = NavigationControlSize
-/** 竖栏的理想槽高，空间不足时收至 48dp。 */
-private val RailSlot = 64.dp
-/** 贴边留白:与横栏握持版一致。 */
+private val RailSlot = 56.dp
 private val RailMargin = 12.dp
-/** 竖栏中心落在屏高的这一比例处。
- *  vc187 首版取 0.62,真机看下来偏上(手要往上够),vc187.1 下调到 0.67:
- *  竖栏中心 612dp、底边约在屏高 78%,仍在拇指自然覆盖区内,
- *  且与固定在屏底 16dp 的「回到顶部」按钮保持 ~160dp 间距,不重叠。 */
+private val DockGap = 10.dp
 private const val RAIL_CENTER_FRACTION = 0.67f
-/** 球体横移时的上抛弧高。纯直线平移像滑轨,给一点抬升才有"被甩过去"的重量。 */
 private val TravelArc = 14.dp
 
 /**
- * 自适应握持底栏宿主(vc187)。
- *
- * 横栏与竖栏是两套内容布局,但共用同一块玻璃:形变按
- * **缩成圆球 → 沿弧线横移到侧边 → 向上展开成竖栏** 三段进行,反向则倒序。
- * 圆球是两种形态的公共中间态 —— 横栏缩到 64dp 时与竖栏的初始高度完全一致,
- * 所以交接帧上像素重合,不会出现"跳一下"。
- *
- * 为什么横栏缩小时用 `graphicsLayer` 缩放、竖栏展开时用**真实高度**:
- * 前者在缩到 1/4 宽时内容已淡出,缩放不会露出破绽且省一次逐帧重排;
- * 后者内容是在展开过程中淡入的,真实高度能让每一格的间距长出来而不是被压扁。
- * 缩放期间 lens 折射会被非等比压扁,故形态变化时与滚动同理暂时跳过 lens([morphing])。
+ * 自适应悬浮玻璃底栏宿主：
+ * - 常规水平形态（`grip = CENTER`）：支持主胶囊 + 右侧分离式圆形功能键（如搜索 `🔍`）的 iOS 26 双岛排布；
+ * - 多选形态（`detachedTab = null`）：单胶囊居中承载批量动作；
+ * - 自适应侧边握持（`grip = LEFT / RIGHT`）：流畅收缩成圆球沿弧线滑至侧边展开为竖栏，并入全部入口。
  */
 @Composable
 internal fun AdaptiveBottomBar(
@@ -88,6 +78,9 @@ internal fun AdaptiveBottomBar(
     showScrollTop: Boolean,
     onScrollTop: () -> Unit,
     modifier: Modifier = Modifier,
+    detachedTab: GlassTab? = null,
+    detachedSelected: Boolean = false,
+    onSelectDetached: () -> Unit = {},
 ) {
     if (tabs.isEmpty()) return
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -97,27 +90,38 @@ internal fun AdaptiveBottomBar(
         val leftInset = insets.calculateLeftPadding(direction)
         val rightInset = insets.calculateRightPadding(direction)
         val bottomInset = insets.calculateBottomPadding()
-        val bottomMargin = 16.dp
+        val bottomMargin = 12.dp
         val barHeight = NavigationControlSize
         val safeWidth = (maxWidth - leftInset - rightInset).coerceAtLeast(0.dp)
-        val barWidthDp = navigationBarWidth(tabs.size).coerceAtMost(safeWidth)
+        val hasDetached = detachedTab != null
+        val detachedWidth = if (hasDetached) barHeight + DockGap else 0.dp
+        val barWidthDp = navigationBarWidth(tabs.size).coerceAtMost((safeWidth - detachedWidth).coerceAtLeast(0.dp))
+        val totalDockWidthDp = barWidthDp + detachedWidth
         if (barWidthDp <= 0.dp) return@BoxWithConstraints
+
+        val railTabs = remember(tabs, detachedTab) {
+            if (detachedTab != null) tabs + detachedTab else tabs
+        }
+        val railSelectedIndex = when {
+            detachedTab != null && detachedSelected -> tabs.size
+            else -> selectedIndex
+        }
 
         val railTop = insets.calculateTopPadding() + RailMargin
         val railBottom = maxHeight - bottomInset - bottomMargin - NavigationControlSize - RailMargin
         val railSpace = (railBottom - railTop).coerceAtLeast(0.dp)
-        val vertical = grip != BarGrip.CENTER && railSpace >= 48.dp * tabs.size + 8.dp &&
+        val vertical = grip != BarGrip.CENTER && railSpace >= 46.dp * railTabs.size + 8.dp &&
             safeWidth >= RailWidth + RailMargin * 2
-        val railHeightDp = (RailSlot * tabs.size + 8.dp).coerceAtMost(railSpace).coerceAtLeast(barHeight)
+        val railHeightDp = (RailSlot * railTabs.size + 8.dp).coerceAtMost(railSpace).coerceAtLeast(barHeight)
         val topButtonMargin = if (!vertical &&
-            (safeWidth - barWidthDp) / 2 < NavigationControlSize + RailMargin + 8.dp
+            (safeWidth - totalDockWidthDp) / 2 < NavigationControlSize + RailMargin + 8.dp
         ) bottomMargin + barHeight + 8.dp else bottomMargin
-        val barWpx = with(density) { barWidthDp.toPx() }
+
+        val dockWpx = with(density) { totalDockWidthDp.toPx() }
         val barHpx = with(density) { barHeight.toPx() }
         val railWpx = with(density) { RailWidth.toPx() }
         val arcPx = with(density) { TravelArc.toPx() }
 
-        // 横栏:底边距 = 16dp + 导航条 inset(与 ReferenceBottomBar 的悬浮高度同源)
         val centerX = with(density) { (leftInset + safeWidth / 2).toPx() }
         val centerY = with(density) { (maxHeight - bottomInset - bottomMargin - barHeight / 2).toPx() }
         val leftCx = with(density) { (leftInset + RailMargin + RailWidth / 2).toPx() }
@@ -128,14 +132,11 @@ internal fun AdaptiveBottomBar(
             (maxHeight * RAIL_CENTER_FRACTION).coerceIn(minRailCenter, maxRailCenter).toPx()
         }
 
-        // 三段形变各自一个 Animatable,串行播放才能保证顺序;被打断时状态停在中间,
-        // 下一段动画从当前位置继续,不会跳回起点。
-        val collapse = remember { Animatable(0f) }   // 横栏宽度 → 64dp
-        val travel = remember { Animatable(0f) }     // 居中 → 侧边
-        val expand = remember { Animatable(0f) }     // 高度 64dp → 竖栏全高
+        val collapse = remember { Animatable(0f) }
+        val travel = remember { Animatable(0f) }
+        val expand = remember { Animatable(0f) }
         val sideFrac = remember { Animatable(if (grip == BarGrip.RIGHT) 1f else 0f) }
 
-        // 左右换边:同层横移即可,用弹簧让它"滑过去"而不是瞬移
         LaunchedEffect(grip) {
             when (grip) {
                 BarGrip.RIGHT -> sideFrac.animateTo(1f, spring(0.85f, 380f))
@@ -146,13 +147,13 @@ internal fun AdaptiveBottomBar(
 
         LaunchedEffect(vertical) {
             if (vertical) {
-                collapse.animateTo(1f, tween(190, easing = FastOutSlowInEasing))
-                travel.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
-                expand.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+                collapse.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+                travel.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+                expand.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
             } else {
-                expand.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
-                travel.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
-                collapse.animateTo(0f, tween(190, easing = FastOutSlowInEasing))
+                expand.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+                travel.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+                collapse.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
             }
         }
 
@@ -165,20 +166,20 @@ internal fun AdaptiveBottomBar(
         val railHeightNow = barHeight + (railHeightDp - barHeight) * e
         val railHpx = with(density) { railHeightNow.toPx() }
 
-        // 横栏只在"还没开始移动"时存在:collapse 期间它是居中的球,
-        // travel 一开始就交给竖栏 —— 两者在交接帧上是同一个 64dp 圆球。
         if (t <= 0f) {
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DockGap),
                 modifier = Modifier
                     .absoluteOffset {
                         IntOffset(
-                            (cx - barWpx / 2f).roundToInt(),
+                            (cx - dockWpx / 2f).roundToInt(),
                             (cy - barHpx / 2f).roundToInt(),
                         )
                     }
                     .graphicsLayer {
                         transformOrigin = TransformOrigin.Center
-                        scaleX = (barWpx + (railWpx - barWpx) * c) / barWpx
+                        scaleX = (dockWpx + (railWpx - dockWpx) * c) / dockWpx
                         scaleY = 1f
                     },
             ) {
@@ -191,27 +192,36 @@ internal fun AdaptiveBottomBar(
                     barWidth = barWidthDp,
                     scrolling = scrolling,
                     morphing = c > 0.001f,
-                    // 图标文字在缩成球之前就淡完,否则会被横向压扁成一条
                     contentAlpha = (1f - c / 0.55f).coerceIn(0f, 1f),
                 )
+                if (detachedTab != null) {
+                    DetachedCircleTabButton(
+                        tab = detachedTab,
+                        selected = detachedSelected,
+                        onSelect = onSelectDetached,
+                        backdrop = backdrop,
+                        glass = glass,
+                        scrolling = scrolling,
+                        morphing = c > 0.001f,
+                        contentAlpha = (1f - c / 0.55f).coerceIn(0f, 1f),
+                    )
+                }
             }
         }
 
         if (t > 0f) {
             VerticalGlassBar(
-                tabs = tabs,
-                selectedIndex = selectedIndex,
-                onSelect = onSelect,
+                tabs = railTabs,
+                selectedIndex = railSelectedIndex,
+                onSelect = { idx ->
+                    if (detachedTab != null && idx == tabs.size) onSelectDetached() else onSelect(idx)
+                },
                 backdrop = backdrop,
                 glass = glass,
                 scrolling = scrolling,
                 width = RailWidth,
                 height = railHeightNow,
-                // 内容在展开的后半段才淡入:此时每一格已经长到接近 64dp,
-                // 图标不会挤在一条缝里
                 contentAlpha = ((e - 0.5f) / 0.5f).coerceIn(0f, 1f),
-                // 展开未走完前不折射:交接帧上横栏(缩球中)也已关掉 lens,
-                // 两侧光学表现一致,才不会在换手那一下「闪」出一圈边缘折射
                 morphing = e < 0.999f,
                 modifier = Modifier.absoluteOffset {
                     IntOffset(
@@ -221,6 +231,7 @@ internal fun AdaptiveBottomBar(
                 },
             )
         }
+
         val endInset = if (direction == LayoutDirection.Ltr) rightInset else leftInset
         GlassScrollTopButton(
             visible = showScrollTop,
@@ -228,9 +239,72 @@ internal fun AdaptiveBottomBar(
             backdrop = backdrop,
             glass = glass,
             scrolling = scrolling,
-            modifier = Modifier.align(Alignment.BottomEnd)
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
                 .padding(end = endInset + RailMargin, bottom = bottomInset + topButtonMargin),
         )
+    }
+}
+
+@Composable
+private fun DetachedCircleTabButton(
+    tab: GlassTab,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    backdrop: Backdrop?,
+    glass: NavigationGlass,
+    scrolling: Boolean,
+    morphing: Boolean,
+    contentAlpha: Float,
+) {
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 700f),
+        label = "detachedTabScale",
+    )
+    val refract = !scrolling && !morphing
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(NavigationControlSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(glass.surface(backdrop, refract))
+            .clip(CircleShape)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSelect()
+                },
+            )
+            .semantics { contentDescription = tab.label },
+    ) {
+        if (selected || pressed) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .alpha(contentAlpha)
+                    .then(glass.selection(backdrop, refract, { if (pressed) 1f else 0f }, contentAlpha)),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .alpha(contentAlpha),
+            contentAlignment = Alignment.Center,
+        ) {
+            tab.icon(selected)
+        }
     }
 }
 
@@ -288,9 +362,8 @@ private fun ColumnScope.RailItem(
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // 按压时小球轻微鼓起来:幅度只有 1.10,竖栏窄,再大就会顶到胶囊边缘
     val bubbleScale by animateFloatAsState(
-        targetValue = if (pressed) 1.10f else 1f,
+        targetValue = if (pressed) 1.08f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 900f),
         label = "railBubble",
     )
@@ -316,7 +389,7 @@ private fun ColumnScope.RailItem(
         if (active) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .graphicsLayer {
                         scaleX = bubbleScale
                         scaleY = bubbleScale

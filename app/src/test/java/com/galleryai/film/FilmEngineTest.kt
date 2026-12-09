@@ -279,4 +279,44 @@ class FilmEngineTest {
         }
         assertEquals("20 套 look", 20, count)
     }
+
+    @Test
+    fun precomputedInverseTableMatchesDirectIteration() {
+        val m = meta()
+        val n = m["n"]!!.toInt()
+        val cct = m["cct"]!!.toFloat()
+        val cam = floats(res("camrgb.bin"))
+        val mTotal = floats(res("cam_to_pp.bin"))
+        val hsm = floats(res("src_hsm.bin"))
+        val dims = intArrayOf(90, 30, 1)
+        val pp = FloatArray(n * 3)
+        for (i in 0 until n) {
+            val o = i * 3
+            pp[o] = mTotal[0] * cam[o] + mTotal[1] * cam[o + 1] + mTotal[2] * cam[o + 2]
+            pp[o + 1] = mTotal[3] * cam[o] + mTotal[4] * cam[o + 1] + mTotal[5] * cam[o + 2]
+            pp[o + 2] = mTotal[6] * cam[o] + mTotal[7] * cam[o + 1] + mTotal[8] * cam[o + 2]
+        }
+
+        val look = X100Look.load(asset("film/x100vi_classic_neg.bin"))
+        val invTable = HueSatInverse.get(
+            look.mixedHueSat(cct),
+            look.hsmH,
+            look.hsmS,
+            preserveHighlightHeadroom = false,
+        )
+        val params = FilmEngine.Params()
+        val direct = FilmEngine(look, params, hsm, dims, false, cct, preserveHighlightHeadroom = false)
+        val tabled = FilmEngine(
+            look, params, hsm, dims, false, cct,
+            preserveHighlightHeadroom = false, inverseTable = invTable,
+        )
+        val outDirect = FloatArray(n * 3)
+        val outTabled = FloatArray(n * 3)
+        direct.render(pp.copyOf(), n, outDirect)
+        tabled.render(pp.copyOf(), n, outTabled)
+
+        var worst = 0f
+        for (i in outDirect.indices) worst = maxOf(worst, abs(outDirect[i] - outTabled[i]))
+        assertTrue("预计算逆表与逐像素迭代偏差 ${worst * 255f}/255 过大", worst * 255f <= 0.5f)
+    }
 }

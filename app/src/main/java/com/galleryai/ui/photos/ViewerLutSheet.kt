@@ -75,6 +75,8 @@ import com.galleryai.composition.ui.lut.AI_ACCENT
 import com.galleryai.composition.ui.lut.AiSparkIcon
 import com.galleryai.composition.ui.lut.CompareIcon
 import com.galleryai.composition.ui.lut.LocalMatchIcon
+import com.galleryai.composition.ui.lut.LutAllStylesSheet
+import com.galleryai.composition.ui.lut.LutExpandCapsuleButton
 import com.galleryai.composition.ui.lut.lutProbeColor
 import com.galleryai.composition.ui.lut.MiuiAiIcon
 import com.galleryai.viewmodel.ViewerLutViewModel
@@ -90,9 +92,6 @@ private val ChipBgSelected: Color
 
 /** 面板最高占屏幕高的比例;照片上移量在宿主按此联动(≈55%)。 */
 const val LUT_PANEL_MAX_FRACTION = 0.44f
-
-/** RAW 相机风格面板(HncsBrandPanel)最高占屏幕高比例——与影调面板一致(选中即收起,不长期遮挡预览)。 */
-const val HNCS_PANEL_MAX_FRACTION = 0.38f
 
 @Composable
 fun ViewerLutPanel(
@@ -190,14 +189,11 @@ private fun LoadingRow() {
 
 @Composable
 private fun PanelBody(vm: ViewerLutViewModel) {
-    var tab by remember { mutableIntStateOf(0) }   // 0=推荐 1=全部 2=HNCS
+    var tab by remember { mutableIntStateOf(0) }   // 0=推荐 1=全部
     val recs = vm.recommendations
-    /** HNCS 内置 7 套 look（hncsLook 变体，pipeline JSON 快速路径）。 */
-    val hncsLooks = remember(vm.recommendationPool) {
-        vm.recommendationPool.filter { it.hncsLook != null }
-    }
     /** AI 分析详情展开态:分析完成后点按钮切换(动画见下方 AnimatedVisibility) */
     var showAiDetail by remember { mutableStateOf(false) }
+    var showAllLutsSheet by remember { mutableStateOf(false) }
 
     // AI 可用性(开关 + 配置)与引导提示态:声明在函数体作用域——按钮与提示块都要读
     val aiReady = vm.aiAvailable
@@ -210,29 +206,11 @@ private fun PanelBody(vm: ViewerLutViewModel) {
     }
 
     // 页签行
-    // HNCS 页签(2026-09-30):设置「色彩处理」关闭 HNCS 时整页签不渲染
-    // (tab 初始 0,页签缺席则 tab==2 分支不可达,无需再防护)
-    val hncsTabEnabled = com.galleryai.ui.settings.HncsPrefs.hncsEnabled(
-        androidx.compose.ui.platform.LocalContext.current)
     Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
         PanelTab("推荐", tab == 0, enabled = recs.isNotEmpty()) { tab = 0 }
         Spacer(Modifier.width(8.dp))
         PanelTab("全部影调", tab == 1) { tab = 1 }
-        if (hncsTabEnabled) {
-            Spacer(Modifier.width(8.dp))
-            PanelTab("HNCS", tab == 2, enabled = hncsLooks.isNotEmpty()) { tab = 2 }
-        }
         Spacer(Modifier.weight(1f))
-    }
-    if (tab == 2) {
-        Text(
-            "快速预览，含局部对比；完整处理可在「编辑」中打开品牌色彩风格",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            lineHeight = 15.sp,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        Spacer(Modifier.height(6.dp))
     }
     Spacer(Modifier.height(10.dp))
 
@@ -426,7 +404,6 @@ private fun PanelBody(vm: ViewerLutViewModel) {
     val recsById = recs.associateBy { it.profile.id }
     val candidates = when (tab) {
         0 -> recs.map { it.profile }
-        2 -> hncsLooks
         else -> vm.recommendationPool.sortedByDescending { recsById[it.id]?.localMatched == true }
     }
     key(tab) {
@@ -453,6 +430,36 @@ private fun PanelBody(vm: ViewerLutViewModel) {
                 }
             }
         }
+    }
+
+    if (tab == 1 && vm.recommendationPool.isNotEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            LutExpandCapsuleButton(
+                count = vm.recommendationPool.size,
+                onOpen = { showAllLutsSheet = true },
+            )
+        }
+    }
+
+    if (showAllLutsSheet) {
+        val recommendedIds = remember(recs) {
+            recs.filter { it.localMatched }.map { it.profile.id }.toSet()
+        }
+        LutAllStylesSheet(
+            pool = vm.recommendationPool,
+            selectedId = vm.selectedProfile?.id,
+            recommendedIds = recommendedIds,
+            aiPickedIds = vm.aiWhy.keys,
+            strengthFor = { p -> recsById[p.id]?.strength ?: p.defaultStrength },
+            loadThumbnail = vm::loadLookThumbnail,
+            onSelect = { profile, s -> vm.selectLut(profile, s) },
+            onDismiss = { showAllLutsSheet = false },
+        )
     }
 
     vm.selectedProfile?.let { selected ->
@@ -617,7 +624,7 @@ private fun LutLookCard(
             .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(4.dp),
     ) {
-        val previewModifier = Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(8.dp))
+        val previewModifier = Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(8.dp))
         if (thumbnail != null) {
             Image(
                 bitmap = thumbnail.asImageBitmap(),
@@ -628,7 +635,7 @@ private fun LutLookCard(
         } else {
             Row(previewModifier) {
                 repeat(4) { i ->
-                    Box(Modifier.weight(1f).height(58.dp).background(lutProbeColor(profile, i, 4)))
+                    Box(Modifier.weight(1f).height(72.dp).background(lutProbeColor(profile, i, 4)))
                 }
             }
         }

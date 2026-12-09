@@ -8,6 +8,16 @@ import android.provider.MediaStore
 enum class MediaType { IMAGE, VIDEO }
 
 /**
+ * MediaProvider 暂时不可用（卷未挂载 / provider 正在重建 / binder 对端死亡）。
+ *
+ * 这是**可预期的瞬态状态**：MediaProvider OOM 重启后，`external_primary` 在重建完成前
+ * 不存在，任何查询都会抛 `IllegalArgumentException: Volume external_primary not found`。
+ * 以前它直接冒泡到协程外，进程被杀（真机 30 秒内 6 次）。现在统一收敛成这个类型，
+ * 由 [MediaRepository] 做退避与熔断。
+ */
+class MediaProviderUnavailableException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
  * MediaStore 媒体扫描器,沿用 MIUI 相册扫描器设计(原 ComposeAI 项目验证过):
  *
  * - 双水印增量扫描(date_added + generation_modified):同时捕获新增和原位修改;
@@ -52,11 +62,47 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
         val lastGeneration: Long = 0L,
     )
 
-    data class ScanResult(val items: List<MediaItem>, val watermark: ScanWatermark)
+    data class ScanResult(
+        val items: List<MediaItem>,
+        val watermark: ScanWatermark,
+        /** 本页读到的最后一个（最小）`_id`；分页游标用，0 = 没有更多。 */
+        val lastId: Long = 0,
+    )
 
-    /** 全量扫描(按时间倒序,同 ClassicalScanTask)。 */
-    fun scanFull(type: MediaType, limit: Int = Int.MAX_VALUE): ScanResult =
-        queryInternal(type, limit = limit, from = null, prev = ScanWatermark(), useGeneration = true)
+    /**
+     * 全量扫描：**按 `_id` 倒序分页**（keyset，每页 [PAGE_SIZE] 条），避免一次性把 3.8 万条
+     * 记录压进 MediaProvider 的 cursor window。结果按 `_id` 倒序返回，调用方自行按时间排序。
+     *
+     * 2026-12-05（vc266）：真机 3.8 万条场景下 MediaProvider 峰值 558MB 后 OOM，
+     * 分页是降压的第一步；页间用 `_id < lastId` 而不是 OFFSET，深层翻页不会越来越慢。
+     */
+    fun scanFull(type: MediaType, limit: Int = Int.MAX_VALUE): ScanResult {
+        val items = ArrayList<MediaItem>(minOf(limit, 4096))
+        var wm = ScanWatermark()
+        var beforeId: Long? = null
+        while (items.size < limit) {
+            val page = queryInternal(
+                type = type,
+                limit = minOf(PAGE_SIZE, limit - items.size),
+                from = null,
+                prev = wm,
+                useGeneration = true,
+                beforeId = beforeId,
+            )
+            if (page.items.isEmpty()) break
+            items += page.items
+            wm = ScanWatermark(
+                lastDateAdded = maxOf(wm.lastDateAdded, page.watermark.lastDateAdded),
+                lastDateModified = maxOf(wm.lastDateModified, page.watermark.lastDateModified),
+                lastGeneration = maxOf(wm.lastGeneration, page.watermark.lastGeneration),
+            )
+            // 用"读到的最后一行的 id"推进游标：被 accept() 过滤掉的行也算前进，
+            // 否则整页都被过滤时会原地打转
+            if (page.lastId <= 0L) break
+            beforeId = page.lastId
+        }
+        return ScanResult(items, wm)
+    }
 
     /**
      * 增量扫描:只查 [from] 之后新增/变化的条目。
@@ -65,7 +111,9 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
     fun scanIncremental(type: MediaType, from: ScanWatermark, limit: Int = Int.MAX_VALUE): ScanResult {
         return try {
             queryInternal(type, limit = limit, from = from, prev = from, useGeneration = true)
-        } catch (_: Exception) {
+        } catch (e: android.database.sqlite.SQLiteException) {
+            // 只有“列不存在/表结构变化”才值得退化；卷不可用重试也是白试（以前这里把
+            // IllegalArgumentException 一起吞了，第二次查询再抛，等于没兜住）
             queryInternal(type, limit = limit, from = from, prev = from, useGeneration = false)
         }
     }
@@ -111,6 +159,7 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
         from: ScanWatermark?,
         prev: ScanWatermark,
         useGeneration: Boolean,
+        beforeId: Long? = null,
     ): ScanResult {
         val collection = collectionOf(type)
         val projection = mutableListOf(
@@ -155,15 +204,31 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
             args += from.lastGeneration.toString()
         }
 
-        val cursor = resolver.query(
-            collection,
-            projection.toTypedArray(),
-            if (selection.isEmpty()) null else selection.joinToString(" AND "),
-            if (args.isEmpty()) null else args.toTypedArray(),
-            "date_added DESC, _id DESC",
-        ) ?: return ScanResult(emptyList(), prev)
+        if (beforeId != null) {
+            selection += "_id < ?"
+            args += beforeId.toString()
+        }
+        val sortOrder = if (beforeId != null) "_id DESC" else "date_added DESC, _id DESC"
+        val cursor = try {
+            resolver.query(
+                collection,
+                projection.toTypedArray(),
+                if (selection.isEmpty()) null else selection.joinToString(" AND "),
+                if (args.isEmpty()) null else args.toTypedArray(),
+                sortOrder,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw MediaProviderUnavailableException("MediaStore 卷不可用: ${e.message}", e)
+        } catch (e: android.os.DeadObjectException) {
+            throw MediaProviderUnavailableException("MediaProvider 进程已退出", e)
+        } catch (e: SecurityException) {
+            throw MediaProviderUnavailableException("媒体读取权限被收回", e)
+        } catch (e: android.database.sqlite.SQLiteException) {
+            throw e
+        } ?: return ScanResult(emptyList(), prev)
 
         val items = ArrayList<MediaItem>()
+        var minId = Long.MAX_VALUE
         var maxAdded = prev.lastDateAdded
         var maxModified = prev.lastDateModified
         var maxGeneration = prev.lastGeneration
@@ -183,6 +248,7 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
 
             while (c.moveToNext() && items.size < limit) {
                 val id = c.getLong(iId)
+                if (id < minId) minId = id
                 val name = c.getString(iName)
                 val added = c.getLong(iAdded)
                 val modified = c.getLong(iMod)
@@ -225,7 +291,11 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
             }
         }
 
-        return ScanResult(items, ScanWatermark(maxAdded, maxModified, maxGeneration))
+        return ScanResult(
+            items,
+            ScanWatermark(maxAdded, maxModified, maxGeneration),
+            if (minId == Long.MAX_VALUE) 0L else minId,
+        )
     }
 
     private fun accept(name: String?, size: Long, mime: String, type: MediaType): Boolean {
@@ -238,8 +308,11 @@ class MediaStoreScanner(private val resolver: android.content.ContentResolver) {
     }
 
     companion object {
-        // 病态大库的安全网;正常扫描走全量
-        const val HARD_CAP = 20_000
+        /** 分页大小：800 条/页，3.8 万库约 48 页。 */
+        private const val PAGE_SIZE = 800
+
+        // 病态大库的安全网;正常扫描走全量（3.8 万实测，20k 会截断，抬到 20 万）
+        const val HARD_CAP = 200_000
         private const val MIN_FILE_SIZE = 1024L
 
         private const val PREFS = "media_scanner"

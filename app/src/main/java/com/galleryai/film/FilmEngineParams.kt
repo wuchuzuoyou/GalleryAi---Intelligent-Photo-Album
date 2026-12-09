@@ -39,6 +39,7 @@ data class FilmEngineParams(
     val saturation: Int = 0,
     val monochrome: Boolean = false,
     val wb: String = "camera",
+    val fotu: FotuOptions = FotuOptions(),
 ) {
     fun toEngine(): FilmEngine.Params = FilmEngine.Params(
         useHsm = true,
@@ -54,26 +55,39 @@ data class FilmEngineParams(
     )
 
     /** `k=v;k=v` 序列化（Intent 传参 / 照片元数据共用）。不含 lookId 以外的 UI 状态。 */
-    fun encode(): String =
-        "dr=$dr;hl=$highlight;sh=$shadow;c=$color;cce=$colorChrome;fxb=$colorChromeBlue;ev=$ev" +
+    fun encode(): String {
+        val base = "dr=$dr;hl=$highlight;sh=$shadow;c=$color;cce=$colorChrome;fxb=$colorChromeBlue;ev=$ev" +
             ";wbr=$wbR;wbb=$wbB;contrast=$contrast;saturation=$saturation;mono=$monochrome;wb=$wb"
+        if (engineId != "fotufilm" && fotu.isDefaultForFilm()) return base
+        val f = fotu
+        return base +
+            ";f_med=${f.medium};f_ps=${f.printStock};f_sty=${f.style};f_grd=${f.grade}" +
+            ";f_push=${f.push};f_exp=${f.expiredYears};f_flt=${f.filterId};f_shu=${f.shutterSeconds}" +
+            ";f_dir=${f.dirStrength};f_blc=${f.bleach};f_vk=${f.viewingKelvin};f_ppf=${f.printerPreflash}" +
+            ";f_cpf=${f.cameraPreflash};f_pf=${f.printerFilter};f_mg=${f.magenta};f_yl=${f.yellow}" +
+            ";f_plr=${f.printerLightR};f_plg=${f.printerLightG};f_plb=${f.printerLightB}" +
+            ";f_scn=${f.negativeScanner};f_shd=${f.shadowDetail};f_hid=${f.highlightDetail}" +
+            ";f_grn=${f.grain};f_hal=${f.halation};f_frm=${f.frameSize};f_lb=${f.lightBoost};f_gs=${f.grainSeed}"
+    }
 
     /** 是否有任何非默认项（UI 用来显示"已调整"小点）。 */
     val isDefault: Boolean
         get() = dr == 100 && highlight == 0f && shadow == 0f && color == 0 &&
             wbR == 0 && wbB == 0 && colorChrome == 0 && colorChromeBlue == 0 && ev == 0f &&
-            contrast == 0 && saturation == 0 && !monochrome && wb == "camera"
+            contrast == 0 && saturation == 0 && !monochrome && wb == "camera" && fotu.isDefaultForFilm()
 
     companion object {
         /** 解析 [encode] 产物；未知键忽略、坏值回落默认。 */
         fun decode(text: String, lookId: String = "provia", fast: Boolean = true,
                    engineId: String = "fuji_x100vi"): FilmEngineParams {
-            var p = FilmEngineParams(lookId = lookId, fast = fast, engineId = engineId)
+            var p = FilmEngineParams(lookId = lookId, fast = fast, engineId = engineId,
+                fotu = FotuOptions(film = if (engineId == "fotufilm") lookId else "portra400"))
             text.split(";").forEach { seg ->
                 val i = seg.indexOf('=')
                 if (i <= 0) return@forEach
+                val k = seg.substring(0, i)
                 val v = seg.substring(i + 1)
-                p = when (seg.substring(0, i)) {
+                p = when (k) {
                     "dr" -> p.copy(dr = v.toIntOrNull() ?: p.dr)
                     "hl" -> p.copy(highlight = v.toFloatOrNull() ?: p.highlight)
                     "sh" -> p.copy(shadow = v.toFloatOrNull() ?: p.shadow)
@@ -87,6 +101,33 @@ data class FilmEngineParams(
                     "saturation" -> p.copy(saturation = v.toIntOrNull()?.coerceIn(-2, 2) ?: p.saturation)
                     "mono" -> p.copy(monochrome = v.toBooleanStrictOrNull() ?: p.monochrome)
                     "wb" -> p.copy(wb = v.ifBlank { p.wb })
+                    "f_med" -> p.copy(fotu = p.fotu.copy(medium = v.ifBlank { p.fotu.medium }))
+                    "f_ps" -> p.copy(fotu = p.fotu.copy(printStock = v))
+                    "f_sty" -> p.copy(fotu = p.fotu.copy(style = v.toIntOrNull() ?: p.fotu.style))
+                    "f_grd" -> p.copy(fotu = p.fotu.copy(grade = v.toFloatOrNull() ?: p.fotu.grade))
+                    "f_push" -> p.copy(fotu = p.fotu.copy(push = v.toFloatOrNull() ?: p.fotu.push))
+                    "f_exp" -> p.copy(fotu = p.fotu.copy(expiredYears = v.toFloatOrNull() ?: p.fotu.expiredYears))
+                    "f_flt" -> p.copy(fotu = p.fotu.copy(filterId = v))
+                    "f_shu" -> p.copy(fotu = p.fotu.copy(shutterSeconds = v.toFloatOrNull() ?: p.fotu.shutterSeconds))
+                    "f_dir" -> p.copy(fotu = p.fotu.copy(dirStrength = v.toFloatOrNull() ?: p.fotu.dirStrength))
+                    "f_blc" -> p.copy(fotu = p.fotu.copy(bleach = v.toFloatOrNull() ?: p.fotu.bleach))
+                    "f_vk" -> p.copy(fotu = p.fotu.copy(viewingKelvin = v.toFloatOrNull() ?: p.fotu.viewingKelvin))
+                    "f_ppf" -> p.copy(fotu = p.fotu.copy(printerPreflash = v.toFloatOrNull() ?: p.fotu.printerPreflash))
+                    "f_cpf" -> p.copy(fotu = p.fotu.copy(cameraPreflash = v.toFloatOrNull() ?: p.fotu.cameraPreflash))
+                    "f_pf" -> p.copy(fotu = p.fotu.copy(printerFilter = v.toBooleanStrictOrNull() ?: p.fotu.printerFilter))
+                    "f_mg" -> p.copy(fotu = p.fotu.copy(magenta = v.toFloatOrNull() ?: p.fotu.magenta))
+                    "f_yl" -> p.copy(fotu = p.fotu.copy(yellow = v.toFloatOrNull() ?: p.fotu.yellow))
+                    "f_plr" -> p.copy(fotu = p.fotu.copy(printerLightR = v.toFloatOrNull() ?: p.fotu.printerLightR))
+                    "f_plg" -> p.copy(fotu = p.fotu.copy(printerLightG = v.toFloatOrNull() ?: p.fotu.printerLightG))
+                    "f_plb" -> p.copy(fotu = p.fotu.copy(printerLightB = v.toFloatOrNull() ?: p.fotu.printerLightB))
+                    "f_scn" -> p.copy(fotu = p.fotu.copy(negativeScanner = v.toBooleanStrictOrNull() ?: p.fotu.negativeScanner))
+                    "f_shd" -> p.copy(fotu = p.fotu.copy(shadowDetail = v.toFloatOrNull() ?: p.fotu.shadowDetail))
+                    "f_hid" -> p.copy(fotu = p.fotu.copy(highlightDetail = v.toFloatOrNull() ?: p.fotu.highlightDetail))
+                    "f_grn" -> p.copy(fotu = p.fotu.copy(grain = v.toBooleanStrictOrNull() ?: p.fotu.grain))
+                    "f_hal" -> p.copy(fotu = p.fotu.copy(halation = v.toBooleanStrictOrNull() ?: p.fotu.halation))
+                    "f_frm" -> p.copy(fotu = p.fotu.copy(frameSize = v.ifBlank { p.fotu.frameSize }))
+                    "f_lb" -> p.copy(fotu = p.fotu.copy(lightBoost = v.ifBlank { p.fotu.lightBoost }))
+                    "f_gs" -> p.copy(fotu = p.fotu.copy(grainSeed = v.toIntOrNull() ?: p.fotu.grainSeed))
                     else -> p
                 }
             }

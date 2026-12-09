@@ -61,12 +61,20 @@ object CritiquePhrases {
     fun manyFaces(n: Int): String = "画面里同时出现 $n 张面孔，注视点被摊薄，没有谁真正被看见。"
     fun edgeFace(): String = "面孔贴近画框边缘，裁切逼近面部，观感局促——退半步或换角度都能解。"
 
-    fun verdict(overall: Int, failing: String): String = when {
+    fun verdict(overall: Int, failing: String, hasViableCrop: Boolean = false): String = when {
         overall >= 80 -> "${overall} 分。构图、光影与色彩在为同一个意图服务，这是一张经得起再看一眼的照片。"
         overall >= 68 -> "${overall} 分。整体成立，但离『好照片』还差一步更挑剔的取景与等待。" + if (failing.isNotEmpty()) "短处在于$failing。" else ""
         overall >= 55 -> "${overall} 分。画面忠实记录了眼前，尚未开始表达" + if (failing.isNotEmpty()) "——$failing 拖了后腿。" else "。"
-        overall >= 42 -> "${overall} 分。" + (if (failing.isNotEmpty()) "$failing 几项同时失守，" else "") + "画面失去了重心与秩序，建议重拍而不是修补。"
-        else -> "${overall} 分。这张照片目前提供的更多是快门声，而不是画面——它更接近一次失误的存档。"
+        overall >= 42 -> if (hasViableCrop) {
+            "${overall} 分。" + (if (failing.isNotEmpty()) "$failing 几项偏弱，" else "") + "原片重心较散，可参考下方推荐裁切重构画面。"
+        } else {
+            "${overall} 分。" + (if (failing.isNotEmpty()) "$failing 几项同时失守，" else "") + "画面失去了重心与秩序，建议重拍而不是修补。"
+        }
+        else -> if (hasViableCrop) {
+            "${overall} 分。原片短板较明显，可先尝试下方裁切方案补救，条件允许建议重拍。"
+        } else {
+            "${overall} 分。这张照片目前提供的更多是快门声，而不是画面——它更接近一次失误的存档。"
+        }
     }
 
     fun suggestion(seed: Int, fallback: String): String = fallback

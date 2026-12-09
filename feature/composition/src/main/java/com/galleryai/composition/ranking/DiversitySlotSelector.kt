@@ -91,7 +91,12 @@ object DiversitySlotSelector {
 
         fun pickFor(intent: CompositionIntent, filter: (RankedCropCandidate) -> Boolean, scoreAdjust: (RankedCropCandidate) -> Float) {
             val winner = sortedAll
-                .filter { (_, c) -> c.score > originalScore && filter(c) && isDistinctFromPicked(c) }
+                .filter { (_, c) ->
+                    c.score > originalScore &&
+                        c.overallScore >= originalOverallScore &&
+                        filter(c) &&
+                        isDistinctFromPicked(c)
+                }
                 .maxByOrNull { (_, c) -> scoreAdjust(c) }
                 ?: return
             pickedIndices += winner.first
@@ -140,7 +145,7 @@ object DiversitySlotSelector {
         if (pickedIndices.size < 3) {
             for ((idx, c) in sortedAll) {
                 if (pickedIndices.size >= 3) break
-                if (idx in pickedIndices || c.score <= originalScore || c.subjectSafety < 0.85f) continue
+                if (idx in pickedIndices || c.score <= originalScore || c.overallScore < originalOverallScore || c.subjectSafety < 0.85f) continue
                 if (!isDistinctFromPicked(c)) continue
                 val fallbackIntent = inferIntent(c, originalAspect, pickedIntents)
                 pickedIndices += idx
@@ -149,15 +154,20 @@ object DiversitySlotSelector {
             }
         }
 
-        // 弃权门控判定
+        // 弃权门控判定：仅统计展示分与排序分均不劣于原图的有效候选
         val bestCropGain = sortedAll
-            .filter { (_, c) -> c.rect.area < 0.96f || abs(c.rotationDegrees) < 0.05f }
+            .filter { (_, c) ->
+                (c.rect.area < 0.96f || abs(c.rotationDegrees) < 0.05f) &&
+                    c.overallScore >= originalOverallScore
+            }
             .maxOfOrNull { (_, c) -> c.score - originalScore }
-            ?: (sortedAll.firstOrNull()?.second?.let { it.score - originalScore } ?: 0f)
+            ?: 0f
 
         val significantTilt = abs(tiltDegrees) >= STRAIGHTEN_MIN_TILT_DEG
         val origIsStrong = originalOverallScore >= 68
-        val cropGainWeak = (origIsStrong && bestCropGain < CROP_ABSTAIN_GAIN) || bestCropGain < MIN_USEFUL_GAIN
+        val cropGainWeak = pickedIndices.isEmpty() ||
+            (origIsStrong && bestCropGain < CROP_ABSTAIN_GAIN) ||
+            bestCropGain < MIN_USEFUL_GAIN
 
         val straightenOnlyDegrees = if (significantTilt && cropGainWeak) -tiltDegrees else null
         val shouldKeepOriginal = !significantTilt && cropGainWeak

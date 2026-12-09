@@ -15,7 +15,6 @@ import com.galleryai.composition.engine.lut.LutAssets
 import com.galleryai.composition.engine.lut.LutProfile
 import com.galleryai.composition.engine.lut.LutRecommendation
 import com.galleryai.composition.engine.lut.LutRecommendationService
-import com.galleryai.hncs.HncsPipeline
 import com.galleryai.composition.util.ImageUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -118,14 +117,8 @@ class ViewerLutViewModel @Inject constructor(
     private var analysisJob: Job? = null
     private var previewJob: Job? = null
     private var thumbnailBase: Bitmap? = null
-    private val thumbnailCache = LruCache<Pair<LutProfile, Float>, Bitmap>(24)
-    private val thumbnailDispatcher = Dispatchers.Default.limitedParallelism(1)
-    /**
-     * HNCS look 输出缓存（快速路径，2026-09-28）：同一 look 对同一底图只算一次
-     * 管线（Lab 转换 + CLAHE，开销大头），强度滑杆变化只做 mix。key = hncsLook 名；
-     * baseBitmap 变化时由 [resetState] 失效并回收。
-     */
-    private var hncsLookCache: Pair<String, Bitmap>? = null
+    private val thumbnailCache = LruCache<Pair<LutProfile, Float>, Bitmap>(64)
+    private val thumbnailDispatcher = Dispatchers.Default.limitedParallelism(2)
     /** AI 影调建议任务:翻页/关闭时取消(与 previewJob 同生命周期纪律)。 */
     private var aiJob: Job? = null
     /** 本地推荐用过的原图构图分:AI 到达后融合重跑需要同一口径。 */
@@ -174,8 +167,6 @@ class ViewerLutViewModel @Inject constructor(
         comparing = false
         thumbnailBase = null
         thumbnailCache.evictAll()
-        hncsLookCache?.second?.recycle()
-        hncsLookCache = null
         baseBitmap?.let { if (it !== preview) it.recycle() }
         baseBitmap = null
     }
@@ -195,7 +186,8 @@ class ViewerLutViewModel @Inject constructor(
                     // 仍 ≥ fit 显示尺寸;超长竖图(源长边>2×屏长边)最多 1.5× 软化。
                     val decoded = ImageUtils.loadBitmap(context, uri, previewResolution())
                         ?: throw IllegalStateException("照片解码失败")
-                    val scale = (192f / maxOf(decoded.width, decoded.height)).coerceAtMost(1f)
+                    // LUT 推荐/全部影调网格卡片小图：400px 长边配合高刷高清屏，清晰度显著提升
+                    val scale = (400f / maxOf(decoded.width, decoded.height)).coerceAtMost(1f)
                     val width = (decoded.width * scale).roundToInt().coerceAtLeast(1)
                     val height = (decoded.height * scale).roundToInt().coerceAtLeast(1)
                     val thumbnail = Bitmap.createScaledBitmap(decoded, width, height, true)
@@ -444,13 +436,6 @@ class ViewerLutViewModel @Inject constructor(
             delay(60)
             val out = withContext(Dispatchers.Default) {
                 try {
-                    // HNCS 变体快速路径（2026-09-28）：走 assets/hncs_pipeline 的
-                    // 1D LUT + CLAHE 管线（HncsPipeline.apply，位级闭环口径），
-                    // 不走 33³ 拼图采样——实测拼图对 CLAHE look ΔE00 p95 12–19。
-                    // look 输出缓存后，滑杆只重做 mix（CLAHE 不重算）。
-                    profile.hncsLook?.let { lookId ->
-                        return@withContext hncsPreview(base, lookId, strength)
-                    }
                     val lut = lutAssets.get(profile) ?: return@withContext null
                     // copy 恒 mutable;setPixels 安全(immutable 坑见 CropViewModel.applyLutForExport)
                     val outB = base.copy(Bitmap.Config.ARGB_8888, true)
@@ -466,68 +451,6 @@ class ViewerLutViewModel @Inject constructor(
                 }
             }
             if (out != null) preview = out
-        }
-    }
-
-    /**
-     * HNCS look 预览：管线输出缓存（key = look 名 + 底图尺寸），
-     * 输出 = mix(原图, look 输出, strength)，公式与 LutApply.applyArgbInPlace 同口径
-     * （编码域线性插值，t=0 位级等于原图）。
-     */
-    private fun hncsPreview(base: Bitmap, lookId: String, strength: Float): Bitmap? {
-        val lookBmp = hncsLookCache
-            ?.takeIf { (k, b) -> k == lookId && b.width == base.width && b.height == base.height }
-            ?.second
-            ?: run {
-                // OpenCV 本地库幂等初始化（影调面板是独立消费点，不经过 HncsViewerViewModel）
-                org.opencv.android.OpenCVLoader.initLocal()
-                val spec = HncsPipeline.loadSpecs(context)[lookId]
-                    ?: throw IllegalStateException("hncs pipeline not found: $lookId")
-                val t0 = android.os.SystemClock.elapsedRealtime()
-                val bgr = HncsPipeline.rgbaBitmapToBgrMat(base)
-                val outMat = HncsPipeline.apply(bgr, spec)
-                bgr.release()
-                val bmp = HncsPipeline.bgrMatToBitmap(outMat)
-                outMat.release()
-                android.util.Log.i(
-                    "ViewerLut",
-                    "hncs look compute: $lookId ${base.width}x${base.height} " +
-                        "${android.os.SystemClock.elapsedRealtime() - t0}ms",
-                )
-                hncsLookCache?.second?.recycle()
-                hncsLookCache = lookId to bmp
-                bmp
-            }
-        val outB = base.copy(Bitmap.Config.ARGB_8888, true)
-        val n = base.width * base.height
-        val spx = IntArray(n)
-        base.getPixels(spx, 0, base.width, 0, 0, base.width, base.height)
-        val lpx = IntArray(n)
-        lookBmp.getPixels(lpx, 0, lookBmp.width, 0, 0, lookBmp.width, lookBmp.height)
-        mixArgbInPlace(spx, lpx, strength)
-        outB.setPixels(spx, 0, base.width, 0, 0, base.width, base.height)
-        return outB
-    }
-
-    /** out = src + (look - src) * t（0..1 编码域，与 LutApply 强度混合同口径，round 对齐）。 */
-    private fun mixArgbInPlace(src: IntArray, look: IntArray, t: Float) {
-        if (t <= 0f) return
-        val n = minOf(src.size, look.size)
-        for (i in 0 until n) {
-            val s = src[i]
-            val l = look[i]
-            val a = s ushr 24
-            if (a == 0) continue
-            val r = (s shr 16) and 0xFF
-            val g = (s shr 8) and 0xFF
-            val b = s and 0xFF
-            val lr = (l shr 16) and 0xFF
-            val lg = (l shr 8) and 0xFF
-            val lb = l and 0xFF
-            src[i] = (a shl 24) or
-                (Math.round(r + (lr - r) * t) shl 16) or
-                (Math.round(g + (lg - g) * t) shl 8) or
-                Math.round(b + (lb - b) * t)
         }
     }
 
@@ -604,49 +527,9 @@ class ViewerLutViewModel @Inject constructor(
     }
 
     /** 导出前应用影调(t<=0 不触碰,位级一致;分条带 P0-1 同 CropViewModel 口径)。
-     *  [p3] = 源图是 Display P3 宽色域:LUT 前后做 P3↔sRGB 矩阵变换(见 LutApply 口径)。
-     *  HNCS 变体（hncsLook != null）走 assets/hncs_pipeline 管线（1D LUT + CLAHE）,
-     *  管线定标域 = sRGB（OpenCV Lab 8bit）——P3 源先变换到 sRGB、处理后再变回。 */
+     *  [p3] = 源图是 Display P3 宽色域:LUT 前后做 P3↔sRGB 矩阵变换(见 LutApply 口径)。 */
     private fun applyLut(bmp: Bitmap, profile: LutProfile, strength: Float, p3: Boolean = false): Bitmap {
         if (strength <= 0f) return bmp
-        profile.hncsLook?.let { lookId ->
-            val t0 = android.os.SystemClock.elapsedRealtime()
-            return try {
-                org.opencv.android.OpenCVLoader.initLocal()   // 幂等（同 HncsViewerViewModel 口径）
-                val spec = HncsPipeline.loadSpecs(context)[lookId]
-                    ?: throw IllegalStateException("hncs pipeline not found: $lookId")
-                val inBmp = if (p3) transformColorMatrix(bmp, LutApply.P3_TO_SRGB) else bmp
-                val bgr = HncsPipeline.rgbaBitmapToBgrMat(inBmp)
-                val outMat = HncsPipeline.apply(bgr, spec)
-                bgr.release()
-                var out = HncsPipeline.bgrMatToBitmap(outMat)
-                outMat.release()
-                if (p3) {
-                    val back = transformColorMatrix(out, LutApply.SRGB_TO_P3)
-                    out.recycle()
-                    out = back
-                }
-                // 强度混合在最终色域里做（预览在 sRGB 域 mix；两端各自自洽）
-                val n = out.width * out.height
-                val spx = IntArray(n)
-                inBmp.getPixels(spx, 0, out.width, 0, 0, out.width, out.height)
-                val lpx = IntArray(n)
-                out.getPixels(lpx, 0, out.width, 0, 0, out.width, out.height)
-                mixArgbInPlace(spx, lpx, strength)
-                out.setPixels(spx, 0, out.width, 0, 0, out.width, out.height)
-                if (inBmp !== bmp) inBmp.recycle()
-                android.util.Log.i(
-                    "ViewerLut",
-                    "hncs export: $lookId ${bmp.width}x${bmp.height} strength=$strength " +
-                        "${android.os.SystemClock.elapsedRealtime() - t0}ms p3=$p3"
-                )
-                out
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                android.util.Log.e("ViewerLut", "hncs export failed, save as original", t)
-                bmp
-            }
-        }
         val lut = lutAssets.get(profile) ?: return bmp
         val t0 = android.os.SystemClock.elapsedRealtime()
         return try {

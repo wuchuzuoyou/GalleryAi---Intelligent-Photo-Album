@@ -23,7 +23,7 @@ data class FunnelCandidate(
  */
 object ShortlistSelector {
 
-    const val DEFAULT_MAX_SHORTLIST = 16
+    const val DEFAULT_MAX_SHORTLIST = 24
 
     fun bucketOf(c: FunnelCandidate, originalAspect: Float = 1f): CompositionIntent {
         val area = c.rect.area
@@ -45,7 +45,7 @@ object ShortlistSelector {
         candidates: List<FunnelCandidate>,
         originalAspect: Float = 1f,
         maxTotal: Int = DEFAULT_MAX_SHORTLIST,
-        perBucketQuota: Int = 6,
+        perBucketQuota: Int = 8,
     ): List<Int> {
         if (candidates.size <= maxTotal) return candidates.map { it.index }
 

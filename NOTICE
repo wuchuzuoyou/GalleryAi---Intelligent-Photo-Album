@@ -76,3 +76,68 @@ Google Play services 下发，本仓库不分发其二进制）：
 -------------------------------------------------------------------------------
   - Gradle wrapper 脚本（gradlew / gradlew.bat）Copyright © 2015 the original
     authors，Apache License 2.0。
+
+-------------------------------------------------------------------------------
+五、AnyCam 派生代码与资产（GPL-3.0-or-later，随本仓库分发）
+-------------------------------------------------------------------------------
+「胶片显影」模块中 OPPO 大师模式、哈苏 X2D II 100C HNCS、FotuFilm 光谱胶片、
+徕卡 M9 / M10-R / M (Typ 240) 白平衡与影调等管线的算法实现与调校数据，移植自
+AnyCam（https://github.com/benbaobaoshigemi/AnyCam），上游自 2026-12-07 起采用
+**GPL-3.0-or-later** 许可。
+
+  - 移植代码（Kotlin/C++ 重写，算法与数值口径逐环节对齐上游）：
+      app/src/main/java/com/galleryai/film/OppoEngine.kt
+      app/src/main/java/com/galleryai/film/OppoKernel.kt
+      app/src/main/java/com/galleryai/film/OppoLook.kt
+      app/src/main/java/com/galleryai/film/X2dEngine.kt
+      app/src/main/java/com/galleryai/film/FotuFilmEngine.kt
+      app/src/main/java/com/galleryai/film/FotuFilmModel.kt
+      app/src/main/java/com/galleryai/film/FotuFilmData.kt
+      app/src/main/java/com/galleryai/film/FotuFilmSpatial.kt
+      app/src/main/java/com/galleryai/film/HueSatInverse.kt
+      app/src/main/java/com/galleryai/film/LeicaM10RWhiteBalance.kt
+      app/src/main/java/com/galleryai/film/LeicaHighlight.kt
+      app/src/main/java/com/galleryai/film/LeicaM9WhiteBalance.kt
+      app/src/main/java/com/galleryai/film/LeicaM240WhiteBalance.kt
+      app/src/main/java/com/galleryai/film/LeicaDcpBridge.kt
+      app/src/main/java/com/galleryai/film/LeicaMColor.kt
+      app/src/main/java/com/galleryai/film/FilmChromaDenoise.kt
+  - 随包分发的调校数据（与上游 assets/ 下同名文件 md5 一致）：
+      app/src/main/assets/film/oppo/oppo_master.bin
+      app/src/main/assets/film/fotufilm/fotufilm.bin
+      app/src/main/assets/film/fotufilm/catalog.json
+      app/src/main/assets/film/anycam/hasselblad_x2d.bin
+      app/src/main/assets/film/anycam/m10r_awb.bin
+      app/src/main/assets/film/anycam/awb_p3.bin
+      app/src/main/assets/film/anycam/leica_m9.bin
+      app/src/main/assets/film/anycam/leica_m240p.bin
+      app/src/main/assets/film/anycam/leica_m10r.bin
+      app/src/main/assets/film/anycam/m240_awb.bin
+      app/src/main/assets/film/x100vi_*.bin（20 个富士胶片模拟）
+      app/src/main/assets/film/arri/*.bin（ARRI Look Library 与显示 LUT）
+
+**许可影响**：本仓库整体以 MIT 分发，但上述移植代码与资产受 GPL-3.0-or-later
+约束。已获上游作者授权在 GalleryAI 中使用；在对外再分发含本模块的完整源码或
+二进制前，需按 GPL-3.0-or-later 的要求处理本模块部分（含保留版权声明、公开
+对应源码、衍生作品同许可）。仅内部使用与自用构建不受此约束。
+
+-------------------------------------------------------------------------------
+六、Adobe 相机配置文件（Adobe Standard DCP，随本仓库分发）
+-------------------------------------------------------------------------------
+以下 `.dcp` 为 Adobe Camera Raw 的 Adobe Standard 配置文件，版权归属 Adobe。
+AnyCam 上游仓库明确不附带任何 Adobe 文件；本仓库的收录属使用者自主决定，
+使用者需自行确认在自身使用场景下的再分发权利。
+
+  - app/src/main/assets/dcp/xiaomi14u_{wide,tele,ultrawide,supertele}.dcp
+  - app/src/main/assets/dcp/oppo_x9u_{wide,tele,ultrawide,supertele}.dcp
+  - app/src/main/assets/dcp/oppo_x9_ultrawide.dcp
+  - app/src/main/assets/film/anycam/hasselblad_x2d_adobe.dcp
+
+-------------------------------------------------------------------------------
+七、随包分发的其他第三方文件
+-------------------------------------------------------------------------------
+  - app/src/main/cpp/thirdparty/ort/onnxruntime_c_api.h
+      ONNX Runtime C API 头文件，Copyright (c) Microsoft Corporation，MIT License。
+  - app/src/main/assets/film/srgb.icc
+      sRGB ICC 描述文件，用于导出时嵌入色彩配置。
+

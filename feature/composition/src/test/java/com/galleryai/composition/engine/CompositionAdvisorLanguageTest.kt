@@ -138,4 +138,29 @@ class CompositionAdvisorLanguageTest {
             c.suggestions.any { it.contains("刻意") },
         )
     }
+
+    @Test
+    fun midLowVerdictAvoidsReshootContradictionWhenViableCropExists() {
+        val withCrop = advisor.critiqueOriginal(
+            subjectX = 0.5f,
+            subjectY = 0.5f,
+            composition = cleanScore().copy(subjectIsolation = 0.25f),
+            nima = 4.2f,
+            aspectLabel = "4:3",
+            overall = 50,
+            hasViableCrop = true,
+        )
+        assertFalse("存在可行裁剪时不应提示建议重拍: ${withCrop.verdict}", withCrop.verdict.contains("建议重拍"))
+
+        val withoutCrop = advisor.critiqueOriginal(
+            subjectX = 0.5f,
+            subjectY = 0.5f,
+            composition = cleanScore().copy(subjectIsolation = 0.25f),
+            nima = 4.2f,
+            aspectLabel = "4:3",
+            overall = 50,
+            hasViableCrop = false,
+        )
+        assertTrue("无可行裁剪时应保留建议重拍: ${withoutCrop.verdict}", withoutCrop.verdict.contains("建议重拍"))
+    }
 }

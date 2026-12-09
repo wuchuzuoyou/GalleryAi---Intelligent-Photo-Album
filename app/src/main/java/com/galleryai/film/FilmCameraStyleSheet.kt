@@ -37,8 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import com.galleryai.composition.ui.lut.rememberSheetUpwardOverscrollBlocker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -49,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -94,45 +98,62 @@ internal fun FilmCameraStyleSheet(
         dragOffset = 0f
     }
 
-    val palette = MaterialTheme.colorScheme
+    val isDark = FilmCanvasTheme.isDark()
+    val sheetBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
+    val cardBg = if (isDark) Color(0xFF2C2C2E) else Color(0xFFFFFFFF)
+    val labelInk = if (isDark) Color.White else Color.Black
+    val mutedInk = if (isDark) Color(0x99EBEBF5) else Color(0x993C3C43)
+    val badgeBg = if (isDark) Color(0xFF3A3A3C) else Color(0xFFE5E5EA)
+    val badgeInk = if (isDark) Color(0xFFEBEBF5) else Color(0xFF3C3C43)
+    val divColor = if (isDark) Color(0x47545458) else Color(0x2E3C3C43)
+    val studioAccent = if (isDark) Color(0xFFFF9F0A) else Color(0xFF007AFF)
+    val blockUpwardSheetBounce = rememberSheetUpwardOverscrollBlocker()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         sheetGesturesEnabled = !sorting,
-        containerColor = palette.surfaceContainer,
+        containerColor = sheetBg,
+        contentColor = labelInk,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Column(
             Modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }
+                .nestedScroll(blockUpwardSheetBounce)
                 .verticalScroll(rememberScrollState(), enabled = dragged == null)
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(if (sorting) "调整顺序" else "渲染引擎", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (sorting) "调整顺序" else "渲染引擎",
+                        fontSize = 20.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = labelInk,
+                    )
                     Text(
                         if (sorting) "拖动手柄排序，首位优先使用" else "打开显影时优先使用首位引擎",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        color = mutedInk,
                     )
                 }
                 if (sorting) {
-                    TextButton(onClick = { endDrag(); draft = null }) { Text("取消") }
+                    TextButton(onClick = { endDrag(); draft = null }) { Text("取消", color = mutedInk) }
                     TextButton(onClick = {
                         val order = draft ?: return@TextButton
                         preference.saveVisibleOrder(order.map { it.id })
                         saved = order
                         endDrag()
                         draft = null
-                    }) { Text("完成") }
+                    }) { Text("完成", color = studioAccent) }
                 } else {
-                    TextButton(onClick = { draft = saved }) { Text("排序") }
+                    TextButton(onClick = { draft = saved }) { Text("排序", color = studioAccent) }
                 }
             }
 
-            Surface(shape = RoundedCornerShape(16.dp), color = palette.surface) {
+            Surface(shape = RoundedCornerShape(16.dp), color = cardBg) {
                 Column(Modifier.fillMaxWidth().selectableGroup()) {
                     choices.forEachIndexed { index, choice ->
                         key(choice.id) {
@@ -157,8 +178,8 @@ internal fun FilmCameraStyleSheet(
                                     .zIndex(if (lifted) 1f else 0f)
                                     .graphicsLayer { if (lifted) translationY = dragOffset }
                                     .background(
-                                        if (lifted || current) palette.primaryContainer.copy(alpha = if (lifted) 0.9f else 0.35f)
-                                        else palette.surface,
+                                        if (lifted || current) studioAccent.copy(alpha = if (lifted) 0.22f else 0.12f)
+                                        else cardBg,
                                     )
                                     .testTag("anycam_style_${choice.id}")
                                     .then(rowModifier),
@@ -172,14 +193,16 @@ internal fun FilmCameraStyleSheet(
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             choice.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            fontSize = 15.sp,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                            color = labelInk,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             choice.tagline,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = palette.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            color = mutedInk,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -187,10 +210,10 @@ internal fun FilmCameraStyleSheet(
                                     if (index == 0) {
                                         Text(
                                             "默认",
-                                            modifier = Modifier.background(palette.surfaceVariant, RoundedCornerShape(7.dp))
+                                            modifier = Modifier.background(badgeBg, RoundedCornerShape(7.dp))
                                                 .padding(horizontal = 7.dp, vertical = 3.dp),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.onSurfaceVariant,
+                                            fontSize = 11.sp,
+                                            color = badgeInk,
                                         )
                                     }
                                     if (sorting) {
@@ -212,17 +235,17 @@ internal fun FilmCameraStyleSheet(
                                             Icon(
                                                 Icons.Filled.DragHandle,
                                                 contentDescription = "拖动排序，${choice.displayName}",
-                                                tint = palette.onSurfaceVariant,
+                                                tint = mutedInk,
                                             )
                                         }
                                     } else if (current) {
-                                        Icon(Icons.Filled.Check, contentDescription = "当前", tint = palette.primary)
+                                        Icon(Icons.Filled.Check, contentDescription = "当前", tint = studioAccent)
                                     }
                                 }
                                 if (index < choices.lastIndex) {
                                     HorizontalDivider(
                                         modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp),
-                                        color = palette.outlineVariant.copy(alpha = 0.5f),
+                                        color = divColor,
                                     )
                                 }
                             }

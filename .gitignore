@@ -58,7 +58,8 @@ Thumbs.db
 # v3.6 换代评测:基准照片(个人隐私)与候选大模型文件(104MB 级)不入库
 /benchmark_set/
 /tools/iqa_models/
-"__pycache__/"  
+__pycache__/
+*.pyc  
 
 # Kotlin 增量编译缓存（Gradle 9 / Kotlin 2.4 落地后产生）
 .kotlin/

@@ -91,4 +91,54 @@ object HncsRaw {
         fullW: Int, fullH: Int,
         ratioMin: Float, ratioMax: Float, gamma: Float, dampingAlpha: Float,
     ): Boolean
+
+    /** 查询 native 库是否完成加载并初始化加速查找表。 */
+    external fun nativePing(): Int
+
+    /** FotuFilm 相机线性 RGB → 65³ 光谱物理查表 → P3 → sRGB ARGB 像素批处理。 */
+    external fun fotuRenderCameraBand(
+        camera: ShortArray,
+        startPixel: Int,
+        count: Int,
+        camToPp: FloatArray,
+        ppToSrgb: FloatArray,
+        srcHueSat: FloatArray?,
+        srcDims: IntArray?,
+        srcSrgb: Boolean,
+        kScene: Float,
+        lattice: FloatArray,
+        latticeN: Int,
+        outPixels: IntArray,
+    ): Boolean
+
+    /** FotuFilm 含光晕/颗粒的 65³ 编码数组 → P3 → sRGB ARGB 像素批处理。 */
+    external fun fotuEvalLatticeSrgbBand(
+        codeRgb: FloatArray,
+        count: Int,
+        ppToSrgb: FloatArray,
+        lattice: FloatArray,
+        latticeN: Int,
+        outPixels: IntArray,
+        dstOffset: Int,
+    ): Boolean
+
+    /** OPPO 大师模式 64³ 3D LUT 三线性查表批处理。 */
+    external fun oppoTrilinearBand(
+        lut: FloatArray,
+        size: Int,
+        src: FloatArray,
+        startPixel: Int,
+        count: Int,
+        out: FloatArray,
+    ): Boolean
+
+    /** OPPO 大师模式条带 P3 SDR → sRGB ARGB 批处理。 */
+    external fun oppoFinishStripBand(
+        sdrP3: FloatArray,
+        width: Int,
+        rows: Int,
+        p3ToSrgb: FloatArray,
+        outPixels: IntArray,
+        dstOffset: Int,
+    ): Boolean
 }

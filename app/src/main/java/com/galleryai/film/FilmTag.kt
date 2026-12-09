@@ -158,7 +158,7 @@ object FilmTag {
         if (uc.isNullOrBlank()) return null
         val body = uc.substringAfter(UC_PREFIX + ":", "")
         if (body.isEmpty()) return null
-        val parts = body.split(":")
+        val parts = body.split(":", limit = 3)
         if (parts.size < 3) return null
         return Info(
             engineId = parts[0],

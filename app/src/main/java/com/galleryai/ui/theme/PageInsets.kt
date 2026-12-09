@@ -20,12 +20,16 @@ import androidx.compose.ui.unit.dp
  * 各页单独改会重新引入"左缘横跳"。
  */
 object PageInsets {
-    /** 版心左右留白:标题、照片网格、骨架占位、列表行共用。 */
+    /** 版心左右留白:标题、骨架占位、列表行、相册卡片共用。 */
     val H: Dp = 10.dp
 
     /** 网格内格间距:同时也是"贴格元素"的左缘补偿量。 */
     val Cell: Dp = 2.dp
 
+    /** 照片墙贴边与格间细缝（参考全幅图库基线：左右 0dp 贴边，照片间 1.5dp 细缝）。 */
+    val GridEdge: Dp = 0.dp
+    val GridGap: Dp = 1.5.dp
+
     /** 网格上下留白(非主页:相册详情/收藏页无吸顶标题,不需要让位)。 */
-    val GridVertical: Dp = 8.dp
+    val GridVertical: Dp = 1.5.dp
 }

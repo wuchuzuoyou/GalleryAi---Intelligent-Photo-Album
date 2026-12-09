@@ -60,4 +60,81 @@ class JtlAndroid17DeviceTest {
             File(context.filesDir, "jtl-verify.txt").writeText(log.toString())
         }
     }
+
+    @Test
+    fun jtlFastVsOriginalBenchmark() {
+        check(raw.isFile) { "missing RAW ${raw.path}" }
+        check(JcamRuntime.available(context)) { "jtl runner missing" }
+        val log = StringBuilder()
+
+        fun benchMode(originalEntry: Boolean, tag: String): Triple<android.graphics.Bitmap, Long, Long> {
+            File(context.cacheDir, "jcam-preview-014").deleteRecursively()
+            val tOpen = System.currentTimeMillis()
+            val session = raw.inputStream().use {
+                JcamRuntime.open(context, it, "dng", profile = "vivid", originalEntry = originalEntry)
+            }
+            try {
+                val t0 = System.currentTimeMillis()
+                val evQuick = session.run("preview", "vivid", 512)
+                val tQuick = System.currentTimeMillis() - t0
+                val t1 = System.currentTimeMillis()
+                val evExact = session.run("exact", "vivid", 512)
+                val tExact = System.currentTimeMillis() - t1
+                val exactBmp = BitmapFactory.decodeFile(session.file(evExact, "file").path)!!
+                val t2 = System.currentTimeMillis()
+                val grainGrade = org.json.JSONObject().put("grain", 60)
+                val evGrain = session.run("preview", "vivid", 512, grade = grainGrade)
+                val tGrain = System.currentTimeMillis() - t2
+                check(session.file(evGrain, "file").isFile)
+
+                val t3 = System.currentTimeMillis()
+                val evExp = session.run(
+                    "export", "vivid", 512,
+                    grade = org.json.JSONObject(),
+                    options = org.json.JSONObject().put("format", "jpeg"),
+                )
+                val tExport = System.currentTimeMillis() - t3
+                val jpegFile = session.file(evExp, "jpeg")
+                val total = System.currentTimeMillis() - tOpen
+                log.appendLine(
+                    "[$tag] quick=${tQuick}ms exact=${tExact}ms grain=${tGrain}ms exportJpeg=${tExport}ms total=${total}ms jpegBytes=${jpegFile.length()} evQuick=${evQuick.optBoolean("quick")}",
+                )
+                return Triple(exactBmp, tExact, tExport)
+            } finally {
+                session.close()
+            }
+        }
+
+        val (origBmp, _, _) = benchMode(originalEntry = true, tag = "ORIG")
+        val (fastBmp, _, _) = benchMode(originalEntry = false, tag = "FAST")
+        try {
+            check(origBmp.width == fastBmp.width && origBmp.height == fastBmp.height) {
+                "size mismatch ${origBmp.width}x${origBmp.height} vs ${fastBmp.width}x${fastBmp.height}"
+            }
+            val n = origBmp.width * origBmp.height
+            val p0 = IntArray(n)
+            val p1 = IntArray(n)
+            origBmp.getPixels(p0, 0, origBmp.width, 0, 0, origBmp.width, origBmp.height)
+            fastBmp.getPixels(p1, 0, fastBmp.width, 0, 0, fastBmp.width, fastBmp.height)
+            var maxDiff = 0
+            var sumDiff = 0L
+            for (i in 0 until n) {
+                val a = p0[i]; val b = p1[i]
+                val dr = kotlin.math.abs(((a ushr 16) and 0xFF) - ((b ushr 16) and 0xFF))
+                val dg = kotlin.math.abs(((a ushr 8) and 0xFF) - ((b ushr 8) and 0xFF))
+                val db = kotlin.math.abs((a and 0xFF) - (b and 0xFF))
+                val d = maxOf(dr, dg, db)
+                if (d > maxDiff) maxDiff = d
+                sumDiff += dr + dg + db
+            }
+            val meanDiff = sumDiff / (n * 3.0)
+            log.appendLine("PARITY maxDiff=$maxDiff/255 meanDiff=${"%.4f".format(meanDiff)}/255")
+            File(context.filesDir, "jtl-bench.txt").writeText(log.toString())
+            android.util.Log.i("JtlBench", log.toString())
+            check(maxDiff <= 3) { "Preview parity drift too large: maxDiff=$maxDiff" }
+        } finally {
+            origBmp.recycle()
+            fastBmp.recycle()
+        }
+    }
 }

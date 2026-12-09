@@ -122,6 +122,9 @@ class AnalyzeViewModel @Inject constructor(
                     recordAnalysisEvent(imageUri, hit.result, System.currentTimeMillis())
                     if (!sensitiveBlocked) {
                         backfillEnhancementFromCache(bitmap, generation, imageUri)
+                        if (hit.result.v2Result?.cloudEnhanced != true) {
+                            backfillContactSheetFromCache(generation, imageUri)
+                        }
                     }
                     return@launch
                 }
@@ -154,7 +157,7 @@ class AnalyzeViewModel @Inject constructor(
                     canTriggerCloudReview = canOnDemand,
                 )
                 if (autoAllowed) {
-                    launchContactSheetJudge(bitmap, generation, imageUri)
+                    launchContactSheetJudge(bitmap, generation, imageUri, useDiskCache = true)
                     launchEnhancement(bitmap, generation, imageUri)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -322,6 +325,75 @@ class AnalyzeViewModel @Inject constructor(
      * 评议结果回填(缓存命中与在线两条路径共用):AI 裁剪框过本地管线并入推荐、
      * 更新 state、同步会话与分析缓存。任何失败降级,不外溢。
      */
+    private fun sheetCacheKey(imageUri: Uri): String = "sheet:$imageUri"
+
+    private fun originalFinalScore(result: AnalysisResult): Float =
+        if (result.nimaAvailable) {
+            0.5f * (result.originalNimaScore / 10f) + 0.5f * result.originalComposition.composite
+        } else {
+            result.originalComposition.composite
+        }
+
+    /** 云端框准入底线：展示分不低于原图、排序分严格优于原图、主体安全达标且满足源图分辨率保底。 */
+    private fun isCloudCropQualified(
+        candidate: com.galleryai.composition.model.CropSuggestion,
+        base: AnalysisResult,
+        meta: SourceImageMeta?,
+    ): Boolean {
+        if (candidate.overallScore < base.overallScore) return false
+        if (candidate.finalScore <= originalFinalScore(base)) return false
+        if (candidate.subjectSafety < 0.85f) return false
+        if (meta != null) {
+            val r = candidate.cropRect
+            val norm = NormalizedRect(r.left, r.top, r.right, r.bottom)
+            if (!com.galleryai.composition.ranking.HardConstraintFilter.meetsPixelReserve(norm, meta)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun toCropProposal(
+        suggestion: com.galleryai.composition.model.CropSuggestion,
+        id: String,
+        source: ProposalSource,
+        origFinal: Float,
+    ): CropProposal = CropProposal(
+        id = id,
+        intent = suggestion.intent ?: com.galleryai.composition.api.CompositionIntent.CINEMATIC,
+        rotationDegrees = suggestion.rotationDegrees,
+        normalizedRect = NormalizedRect(
+            suggestion.cropRect.left, suggestion.cropRect.top,
+            suggestion.cropRect.right, suggestion.cropRect.bottom,
+        ),
+        aspectLabel = suggestion.aspectLabel,
+        score = suggestion.finalScore,
+        gainOverOriginal = suggestion.finalScore - origFinal,
+        overallScore = suggestion.overallScore,
+        source = source,
+        shortReason = suggestion.advice.firstOrNull().orEmpty(),
+    )
+
+    private suspend fun backfillContactSheetFromCache(
+        generation: Long,
+        imageUri: Uri?,
+    ) {
+        val uri = imageUri ?: return
+        val json = runCatching {
+            withContext(Dispatchers.IO) {
+                visionCache.get(sheetCacheKey(uri), VisionConfig.effectiveModel(context))
+            }
+        }.getOrNull() ?: return
+        if (!isCurrentResult(generation, imageUri)) return
+        val s = state as? AnalyzeState.Success ?: return
+        val localV2 = s.result.v2Result ?: return
+        if (localV2.proposals.isEmpty() || localV2.cloudEnhanced) return
+        val (sheetV2, sheetSuggestions) = ContactSheetJudge.applyCachedJudgment(
+            localV2, s.result.suggestions, json
+        ) ?: return
+        mergeContactSheetIntoState(generation, imageUri, sheetV2, sheetSuggestions, persistCache = false)
+    }
+
     private suspend fun applyEnhancementResult(
         bitmap: Bitmap,
         generation: Long,
@@ -335,11 +407,16 @@ class AnalyzeViewModel @Inject constructor(
                 if (!isCurrentResult(generation, imageUri)) return
                 val s = state
                 if (s is AnalyzeState.Success && aiSuggestions.isNotEmpty()) {
-                    // 与本地推荐去重:仅几乎完全相同的框(IoU>0.95)才视为重复,
-                    // AI 视角的近似框保留,让用户看到模型的不同取舍
+                    val origFinal = originalFinalScore(s.result)
                     val existing = s.result.suggestions
                     val deduped = aiSuggestions.filter { ai ->
-                        existing.none { iou(it.cropRect, ai.cropRect) > 0.95f }
+                        isCloudCropQualified(ai, s.result, lastSourceMeta) &&
+                            existing.none { iou(it.cropRect, ai.cropRect) > 0.95f }
+                    }.map { ai ->
+                        ai.copy(
+                            proposalSource = ProposalSource.CLOUD_DIRECT,
+                            gainOverOriginal = ai.finalScore - origFinal,
+                        )
                     }
                     android.util.Log.i(
                         "AnalyzeVM",
@@ -347,7 +424,17 @@ class AnalyzeViewModel @Inject constructor(
                             "local=${existing.size}"
                     )
                     if (deduped.isNotEmpty()) {
-                        mergedResult = s.result.copy(suggestions = existing + deduped)
+                        val baseV2 = s.result.v2Result
+                        val syncedV2 = baseV2?.let { v2 ->
+                            val newProps = deduped.mapIndexed { idx, ai ->
+                                toCropProposal(ai, "V${idx + 1}", ProposalSource.CLOUD_DIRECT, origFinal)
+                            }
+                            v2.copy(proposals = v2.proposals + newProps)
+                        }
+                        mergedResult = s.result.copy(
+                            suggestions = existing + deduped,
+                            v2Result = syncedV2 ?: s.result.v2Result,
+                        )
                     }
                 }
             } catch (e: Exception) {
@@ -415,13 +502,62 @@ class AnalyzeViewModel @Inject constructor(
         val gen = analysisGeneration
         val uri = lastAnalyzedUri
         state = current.copy(cloudReviewing = true)
-        launchContactSheetJudge(current.preview, gen, uri)
+        launchContactSheetJudge(current.preview, gen, uri, useDiskCache = false)
+    }
+
+    /**
+     * 将接触表复核结果写回状态，同时保留已合并的非重复 `CLOUD_DIRECT` 建议并同步缓存。
+     */
+    private suspend fun mergeContactSheetIntoState(
+        generation: Long,
+        imageUri: Uri?,
+        refinedV2: com.galleryai.composition.api.CompositionResult,
+        refinedSuggestions: List<com.galleryai.composition.model.CropSuggestion>,
+        persistCache: Boolean,
+    ) {
+        if (!isCurrentResult(generation, imageUri)) return
+        val latest = state as? AnalyzeState.Success ?: return
+        val origFinal = originalFinalScore(latest.result)
+        val preservedDirect = latest.result.suggestions.filter { existing ->
+            existing.proposalSource == ProposalSource.CLOUD_DIRECT &&
+                refinedSuggestions.none { iou(it.cropRect, existing.cropRect) > 0.90f }
+        }
+        val finalSuggestions = refinedSuggestions + preservedDirect
+        val extraProps = preservedDirect.mapIndexed { idx, sug ->
+            toCropProposal(sug, "V${idx + 1}", ProposalSource.CLOUD_DIRECT, origFinal)
+        }
+        val syncedV2 = refinedV2.copy(proposals = refinedV2.proposals + extraProps)
+        val updatedResult = latest.result.copy(
+            suggestions = finalSuggestions,
+            v2Result = syncedV2,
+        )
+        state = latest.copy(
+            result = updatedResult,
+            cloudReviewing = false,
+            canTriggerCloudReview = latest.cloudMode != CompositionCloudMode.OFFLINE_ONLY &&
+                !syncedV2.cloudEnhanced &&
+                VisionConfig.isOnDemandReady(context),
+        )
+        if (persistCache && syncedV2.cloudEnhanced) {
+            session.updateSuggestions(finalSuggestions)
+            imageUri?.let { uri ->
+                session.current?.let { snap ->
+                    withContext(Dispatchers.IO) {
+                        analysisCache.put(
+                            uri,
+                            com.galleryai.composition.engine.AnalysisCache.Hit(updatedResult, snap),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun launchContactSheetJudge(
         bitmap: Bitmap,
         generation: Long,
         imageUri: Uri?,
+        useDiskCache: Boolean = true,
     ) {
         viewModelScope.launch {
             try {
@@ -438,12 +574,26 @@ class AnalyzeViewModel @Inject constructor(
                     }
                     return@launch
                 }
-                val (sheetV2, sheetSuggestions) = contactSheetJudge.judgeAndRefine(
+                val model = VisionConfig.effectiveModel(context)
+                val cachedSheetJson = if (useDiskCache && imageUri != null) {
+                    runCatching {
+                        withContext(Dispatchers.IO) { visionCache.get(sheetCacheKey(imageUri), model) }
+                    }.getOrNull()
+                } else null
+                suspend fun runNetworkJudge() = contactSheetJudge.judgeAndRefine(
                     originalBitmap = bitmap,
                     localResult = localV2,
                     localSuggestions = s.result.suggestions,
+                    onJudgmentJson = { rawJson ->
+                        imageUri?.let { uri ->
+                            viewModelScope.launch { visionCache.put(sheetCacheKey(uri), model, rawJson) }
+                        }
+                    },
                 )
-                // 方案 B（实验性）：若用户开启 Grounding-First，再追加 1 个语义定位本地吸附方案
+                val (sheetV2, sheetSuggestions) = cachedSheetJson?.let {
+                    ContactSheetJudge.applyCachedJudgment(localV2, s.result.suggestions, it)
+                } ?: runNetworkJudge()
+                // 方案 B（实验性）：若用户开启 Grounding-First，仅当其严格优于原图且满足像素/安全底线时追加
                 var refinedV2 = sheetV2
                 var refinedSuggestions = sheetSuggestions
                 if (VisionConfig.groundingExperimental(context)) {
@@ -452,56 +602,34 @@ class AnalyzeViewModel @Inject constructor(
                         engine = engine,
                         sourceMeta = lastSourceMeta,
                     )
-                    if (grounded != null && sheetSuggestions.none { iou(it.cropRect, grounded.cropRect) > 0.90f }) {
-                        val grIntent = grounded.intent ?: com.galleryai.composition.api.CompositionIntent.CINEMATIC
-                        val grProp = CropProposal(
+                    val latestBase = (state as? AnalyzeState.Success)?.result ?: s.result
+                    val origFinal = originalFinalScore(latestBase)
+                    if (grounded != null &&
+                        isCloudCropQualified(grounded, latestBase, lastSourceMeta) &&
+                        sheetSuggestions.none { iou(it.cropRect, grounded.cropRect) > 0.90f }
+                    ) {
+                        val qualifiedGrounded = grounded.copy(
+                            gainOverOriginal = grounded.finalScore - origFinal,
+                        )
+                        val grProp = toCropProposal(
+                            qualifiedGrounded,
                             id = "G",
-                            intent = grIntent,
-                            rotationDegrees = grounded.rotationDegrees,
-                            normalizedRect = NormalizedRect(
-                                grounded.cropRect.left, grounded.cropRect.top,
-                                grounded.cropRect.right, grounded.cropRect.bottom,
-                            ),
-                            aspectLabel = grounded.aspectLabel,
-                            score = grounded.finalScore,
-                            gainOverOriginal = 0f,
-                            overallScore = grounded.overallScore,
                             source = ProposalSource.CLOUD_GROUNDING,
-                            shortReason = grounded.advice.firstOrNull().orEmpty(),
+                            origFinal = origFinal,
                         )
                         refinedV2 = refinedV2.copy(
                             proposals = listOf(grProp) + refinedV2.proposals,
                             cloudEnhanced = true,
                         )
-                        refinedSuggestions = listOf(grounded) + refinedSuggestions
+                        refinedSuggestions = listOf(qualifiedGrounded) + refinedSuggestions
+                    } else if (grounded != null) {
+                        android.util.Log.i(
+                            "AnalyzeVM",
+                            "grounding skipped: score=${grounded.overallScore} < orig=${latestBase.overallScore} or safety=${grounded.subjectSafety}",
+                        )
                     }
                 }
-                if (!isCurrentResult(generation, imageUri)) return@launch
-                val latest = state as? AnalyzeState.Success ?: return@launch
-                val updatedResult = latest.result.copy(
-                    suggestions = refinedSuggestions,
-                    v2Result = refinedV2,
-                )
-                state = latest.copy(
-                    result = updatedResult,
-                    cloudReviewing = false,
-                    canTriggerCloudReview = latest.cloudMode != CompositionCloudMode.OFFLINE_ONLY &&
-                        !refinedV2.cloudEnhanced &&
-                        VisionConfig.isOnDemandReady(context),
-                )
-                if (refinedV2.cloudEnhanced) {
-                    session.updateSuggestions(refinedSuggestions)
-                    imageUri?.let { uri ->
-                        session.current?.let { snap ->
-                            withContext(Dispatchers.IO) {
-                                analysisCache.put(
-                                    uri,
-                                    com.galleryai.composition.engine.AnalysisCache.Hit(updatedResult, snap),
-                                )
-                            }
-                        }
-                    }
-                }
+                mergeContactSheetIntoState(generation, imageUri, refinedV2, refinedSuggestions, persistCache = true)
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 val latest = state as? AnalyzeState.Success
                 if (latest != null && isCurrentResult(generation, imageUri)) {

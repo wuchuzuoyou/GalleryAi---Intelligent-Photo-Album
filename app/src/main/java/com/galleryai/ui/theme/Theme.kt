@@ -5,6 +5,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
@@ -20,92 +22,127 @@ val Purple40 = Color(0xFF6650a4)
 val PurpleGrey40 = Color(0xFF625b71)
 val Pink40 = Color(0xFF7D5260)
 
-val ScoreGreen = Color(0xFF4CAF50)
-val ScoreYellow = Color(0xFFFFC107)
-val ScoreRed = Color(0xFFF44336)
-val GuideAmber = Color(0xFFFFB700)
+val ScoreGreen = Color(0xFF34C759)
+val ScoreYellow = Color(0xFFFFCC00)
+val ScoreRed = Color(0xFFFF3B30)
+val GuideAmber = Color(0xFFFF9F0A)
 val GuideWhite = Color(0xFFFFFFFF)
 
-private val DarkScheme = darkColorScheme()
-private val LightScheme = lightColorScheme()
-
 /**
- * 字阶(unslop pass 5):一套小档位 + 两档字重。
- *
- * 原状是各屏幕各写 `fontSize = 10/11/11.5/12/12.5/13/14.sp`,层级靠"更小一号"表达,
- * 于是正文普遍 12sp 偏小、同一屏里出现六种字号。现在收敛为:
- * 正文 13、次级 14、标题 16/20、大标题 32,字重只用 400 / 500(600 留给少量强调)。
- *
- * 层级由**字号 + 颜色**表达,不靠 700 粗体硬压。`titleSmall` 保持 14/20 不动:
- * 主页日期头按 32dp 固定高度算过几何,改它会破 `computeChunkHeightsPx` 的快滚条对位。
+ * Apple HIG 字体字阶（保留 `titleSmall = 14/20` 以保证照片主页快滚条几何一致）。
+ * 采用更紧凑的标题字距（-0.4sp）与清晰字重差（Bold/SemiBold/Medium/Regular），
+ * 对齐 iOS Large Title (34sp) / Title (22sp/17sp) / Body (15sp) / Footnote (13sp) / Caption (12sp/11sp)。
  */
 private val GalleryTypography = Typography(
     displaySmall = TextStyle(
-        fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Normal,
+        fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
     ),
     titleLarge = TextStyle(
-        fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium,
+        fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp,
     ),
     titleMedium = TextStyle(
-        fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium,
+        fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp,
     ),
     titleSmall = TextStyle(
-        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
+        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
     ),
     bodyLarge = TextStyle(
-        fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal,
+        fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.15).sp,
     ),
     bodyMedium = TextStyle(
-        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal,
+        fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp,
     ),
-    // 正文最小一档:12 → 13,行高同步放宽,12sp 只留给真正的注释级文字
     bodySmall = TextStyle(
-        fontSize = 13.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal,
+        fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal,
     ),
     labelLarge = TextStyle(
-        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
+        fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
     ),
     labelMedium = TextStyle(
         fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
     ),
-    // 标签不再用 500 加粗抢层级,交给颜色
     labelSmall = TextStyle(
-        fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal,
+        fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium,
     ),
 )
 
+private val AppleLightScheme = lightColorScheme(
+    background = LightApplePalette.background,
+    onBackground = LightApplePalette.label,
+    primary = LightApplePalette.blue,
+    onPrimary = Color.White,
+    primaryContainer = Color(0x1F007AFF),
+    onPrimaryContainer = LightApplePalette.blue,
+    secondary = LightApplePalette.indigo,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0x1A5856D6),
+    onSecondaryContainer = LightApplePalette.indigo,
+    tertiary = LightApplePalette.orange,
+    tertiaryContainer = Color(0x1AFF9500),
+    onTertiaryContainer = Color(0xFFB25000),
+    error = LightApplePalette.red,
+    onError = Color.White,
+    surface = LightApplePalette.background,
+    onSurface = LightApplePalette.label,
+    surfaceVariant = LightApplePalette.groupedBackground,
+    onSurfaceVariant = LightApplePalette.secondaryLabel,
+    surfaceContainer = LightApplePalette.groupedBackground,
+    surfaceContainerLow = LightApplePalette.secondaryGrouped,
+    surfaceContainerHigh = LightApplePalette.tertiaryGrouped,
+    outline = LightApplePalette.separator,
+    outlineVariant = LightApplePalette.quaternaryLabel,
+)
+
+private val AppleDarkScheme = darkColorScheme(
+    background = DarkApplePalette.background,
+    onBackground = DarkApplePalette.label,
+    primary = DarkApplePalette.blue,
+    onPrimary = Color.White,
+    primaryContainer = Color(0x2E0A84FF),
+    onPrimaryContainer = DarkApplePalette.blue,
+    secondary = DarkApplePalette.indigo,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0x295E5CE6),
+    onSecondaryContainer = DarkApplePalette.indigo,
+    tertiary = DarkApplePalette.orange,
+    tertiaryContainer = Color(0x29FF9F0A),
+    onTertiaryContainer = DarkApplePalette.orange,
+    error = DarkApplePalette.red,
+    onError = Color.White,
+    surface = DarkApplePalette.background,
+    onSurface = DarkApplePalette.label,
+    surfaceVariant = DarkApplePalette.secondaryGrouped,
+    onSurfaceVariant = DarkApplePalette.secondaryLabel,
+    surfaceContainer = DarkApplePalette.secondaryGrouped,
+    surfaceContainerLow = DarkApplePalette.secondaryGrouped,
+    surfaceContainerHigh = DarkApplePalette.tertiaryGrouped,
+    outline = DarkApplePalette.separator,
+    outlineVariant = DarkApplePalette.quaternaryLabel,
+)
+
 /**
- * 主题桥:外层是 MiuixTheme(HyperOS 配色/水波纹/过滚动),
- * 这里把 miuix 的配色映射进 material3 ColorScheme,
- * 让所有沿用 MaterialTheme.colorScheme 取色的现有界面统一跟随 HyperOS 配色。
+ * 便捷访问 Apple 语义色板（Light / Dark 自动适配）。
+ */
+object AppleTheme {
+    val colors: AppleColorPalette
+        @Composable @ReadOnlyComposable get() = LocalAppleColors.current
+}
+
+/**
+ * Apple HIG 主题容器：外层保留 MiuixTheme 控制器以衔接系统深浅色切换，
+ * 内部将 MaterialTheme.colorScheme 与 [LocalAppleColors] 全面映射为 Apple iOS/Photos 语义体系。
  */
 @Composable
 fun GalleryAiTheme(content: @Composable () -> Unit) {
     val miuix = MiuixTheme.colorScheme
     val dark = miuix.background.luminance() < 0.5f
+    val applePalette = if (dark) DarkApplePalette else LightApplePalette
 
-    fun map(scheme: androidx.compose.material3.ColorScheme) = scheme.copy(
-        background = miuix.background,
-        onBackground = miuix.onBackground,
-        primary = miuix.primary,
-        onPrimary = miuix.onPrimary,
-        primaryContainer = miuix.primaryContainer,
-        onPrimaryContainer = miuix.onPrimaryContainer,
-        secondary = miuix.secondary,
-        onSecondary = miuix.onSecondary,
-        secondaryContainer = miuix.secondaryContainer,
-        onSecondaryContainer = miuix.onSecondaryContainer,
-        error = miuix.error,
-        onError = miuix.onError,
-        surface = miuix.surface,
-        onSurface = miuix.onSurface,
-        surfaceVariant = miuix.surfaceVariant,
-        onSurfaceVariant = miuix.onBackgroundVariant,
-    )
-
-    MaterialTheme(
-        colorScheme = if (dark) map(DarkScheme) else map(LightScheme),
-        typography = GalleryTypography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalAppleColors provides applePalette) {
+        MaterialTheme(
+            colorScheme = if (dark) AppleDarkScheme else AppleLightScheme,
+            typography = GalleryTypography,
+            content = content,
+        )
+    }
 }

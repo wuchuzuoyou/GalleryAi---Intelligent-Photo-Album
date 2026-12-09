@@ -2,6 +2,7 @@ package com.galleryai.ui.albums
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,13 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.galleryai.ui.components.AppleDetailTopBar
 import com.galleryai.ui.components.EmptyState
 import com.galleryai.ui.components.MediaThumbnail
 import com.galleryai.ui.animation.SharedKeys
-import com.galleryai.ui.animation.gallerySharedElement
+import com.galleryai.ui.theme.AppleTheme
 import com.galleryai.ui.theme.PageInsets
 import com.galleryai.viewmodel.LibraryViewModel
-import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /** 收藏页:所有被标记收藏的照片/视频。miuix TopAppBar(HyperOS 风格)。 */
 @Composable
@@ -50,17 +51,11 @@ fun FavoritesScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            // OPPO seamless 页面转场:收藏卡 → 收藏页无缝放大(随速度倍率)
-            .gallerySharedElement(SharedKeys.FAV_CARD, durations = (380 * animSpeed).toInt() to (320 * animSpeed).toInt())
+            .background(AppleTheme.colors.background)
     ) {
-        TopAppBar(
-            title = "收藏(${items.size})",
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                }
-            },
+        AppleDetailTopBar(
+            title = "个人收藏 · ${items.size}",
+            onBack = onBack,
         )
 
         Box(
@@ -78,11 +73,11 @@ fun FavoritesScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
-                    // 视觉基线:与主页网格同一版心(原 2dp 会让照片墙贴到屏幕边缘,
-                    // 从主页进收藏时整面墙"外扩"一跳)
+                    horizontalArrangement = Arrangement.spacedBy(PageInsets.GridGap),
+                    verticalArrangement = Arrangement.spacedBy(PageInsets.GridGap),
                     contentPadding = PaddingValues(
-                        start = PageInsets.H,
-                        end = PageInsets.H,
+                        start = PageInsets.GridEdge,
+                        end = PageInsets.GridEdge,
                         top = PageInsets.GridVertical,
                         bottom = PageInsets.GridVertical,
                     ),
@@ -90,6 +85,8 @@ fun FavoritesScreen(
                     items(items, key = { it.uri.toString() }) { item ->
                         MediaThumbnail(
                             item = item,
+                            cellPadding = 0.dp,
+                            cornerRadius = 0.dp,
                             modifier = if (gridPlacement) Modifier.animateItem(
                                 fadeInSpec = null,
                                 placementSpec = tween(500),

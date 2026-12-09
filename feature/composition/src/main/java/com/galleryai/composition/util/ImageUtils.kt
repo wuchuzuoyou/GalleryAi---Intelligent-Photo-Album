@@ -498,6 +498,41 @@ object ImageUtils {
     }
 
     /**
+     * 与 [inheritExif] 同一套标签与覆写规则,但作用在**本地文件**上。
+     *
+     * 用途：Ultra HDR 导出必须在拼装 MPF 之前就把 Exif 写进主图 JPEG ——
+     * MPF 里的偏移/长度是按主图字节数算的，事后再往 MediaStore 的图里插 Exif
+     * 会让增益图定位整体偏移（实测 1207 字节），显示端读不到增益图。
+     */
+    fun inheritExifToFile(
+        context: Context,
+        sourceUri: Uri,
+        file: java.io.File,
+        outWidth: Int,
+        outHeight: Int,
+    ): Boolean {
+        return try {
+            val srcInput = context.contentResolver.openInputStream(sourceUri) ?: return false
+            val src = try {
+                androidx.exifinterface.media.ExifInterface(srcInput)
+            } finally {
+                srcInput.close()
+            }
+            val dst = androidx.exifinterface.media.ExifInterface(file)
+            for (tag in EXIF_INHERIT_TAGS) {
+                src.getAttribute(tag)?.let { dst.setAttribute(tag, it) }
+            }
+            dst.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, "1")
+            dst.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_WIDTH, outWidth.toString())
+            dst.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_LENGTH, outHeight.toString())
+            dst.saveAttributes()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * EXIF 继承白名单:拍摄时间/机型/镜头/曝光参数/GPS 等"来历信息"原样保留;
      * 方向与宽高不在此列(导出时由 [inheritExif] 强制覆写)。
      */

@@ -54,6 +54,33 @@ class FilmDcpLibraryMatchTest {
         assertTrue(FilmDcpStore.rankedCandidates(listOf(entry), guess.copy(uniqueCameraModel = "")).isEmpty())
     }
 
+    @Test
+    fun seventeenUltraSuperTeleFallsBackToTeleDcpBeforeGlobal() {
+        val guess17 = DcpCatalog.LensGuess(
+            lens = DcpLens.SUPER_TELE,
+            focal35 = 120f,
+            camera = "Xiaomi 25128PNA1C",
+            bodyLabel = "Xiaomi 17 Ultra",
+            profileSourceBody = false,
+            uniqueCameraModel = "25128PNA1C-Xiaomi-Xiaomi",
+        )
+        val tele17 = imported("17u-tele", "25128PNA1C-Xiaomi-Xiaomi", DcpLens.TELE, at = 20)
+        val global17 = imported("17u-global", "Xiaomi 17 Ultra", DcpLens.UNKNOWN, at = 30, preferred = true)
+
+        assertEquals(
+            listOf("17u-tele", "17u-global"),
+            FilmDcpStore.rankedCandidates(listOf(global17, tele17), guess17).map { it.id },
+        )
+
+        val guess14 = guess(DcpLens.SUPER_TELE).copy(focal35 = 120f)
+        val tele14 = imported("14u-tele", "Xiaomi 14 Ultra", DcpLens.TELE, at = 20)
+        val global14 = imported("14u-global", "Xiaomi 14 Ultra", DcpLens.UNKNOWN, at = 10)
+        assertEquals(
+            listOf("14u-global"),
+            FilmDcpStore.rankedCandidates(listOf(global14, tele14), guess14).map { it.id },
+        )
+    }
+
     private fun guess(lens: DcpLens) = DcpCatalog.LensGuess(
         lens, 75f, "Xiaomi 24031PN0DC", "Xiaomi 14 Ultra", true,
     )

@@ -45,8 +45,11 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,9 +91,10 @@ internal fun JcamScreen(
     val scope = rememberCoroutineScope()
     val export by FilmExportController.state.collectAsState()
     var previewGeneration by remember(uri) { mutableStateOf(0) }
-    val commands = remember(uri, previewGeneration) { Channel<DevelopCommand>(1) }
+    val commands = remember(uri, previewGeneration) { Channel<DevelopCommand>(Channel.CONFLATED) }
     val running = remember(uri, previewGeneration) { AtomicReference<JcamRuntime.Session?>() }
     val disposed = remember(uri, previewGeneration) { AtomicBoolean() }
+    val exactJob = remember(uri, previewGeneration) { AtomicReference<Job?>(null) }
     var styled by remember(uri) { mutableStateOf<Bitmap?>(null) }
     var source by remember(uri) { mutableStateOf<Bitmap?>(null) }
     var response by remember(uri) { mutableStateOf<Bitmap?>(null) }
@@ -137,16 +141,26 @@ internal fun JcamScreen(
     fun gradeSnapshot() = JSONObject(grade).put("curves", JSONArray(curves.map(::JSONArray)))
 
     fun submit(op: String, options: JSONObject = JSONObject()) {
+        if (op != "exact") {
+            exactJob.getAndSet(null)?.cancel()
+        }
+        if (busy) {
+            running.get()?.requestCancel()
+        }
         if (commands.trySend(DevelopCommand(op, profile, edge, gradeSnapshot(), options)).isSuccess) {
             busy = true
             response = null
             playback = emptyList()
-            message = "正在显影…"
+            message = if (op == "exact") "正在精修原片…" else "正在显影…"
         }
     }
 
     fun startExport() {
         if (busy || failed || styled == null) return
+        exactJob.getAndSet(null)?.cancel()
+        if (busy) {
+            running.get()?.requestCancel()
+        }
         val request = JtlExportRequest(uri, displayName, profile, edge, gradeSnapshot().toString(), exportFormat)
         val session = running.getAndSet(null) ?: return
         try {
@@ -165,6 +179,7 @@ internal fun JcamScreen(
     DisposableEffect(uri, previewGeneration) {
         onDispose {
             disposed.set(true)
+            exactJob.getAndSet(null)?.cancel()
             running.get()?.interrupt()
             commands.close()
         }
@@ -178,47 +193,59 @@ internal fun JcamScreen(
                 val suffix = displayName.substringAfterLast('.', "jpg").lowercase()
                 val session = JcamRuntime.open(context, uri, suffix)
                 running.set(session)
+                var lastSourcePath: String? = null
                 try {
                     if (disposed.get()) return@withContext
                     for (request in commands) {
+                        var hasQueuedFollowUp = false
                         try {
                             val event = session.run(request.operation, request.profile, request.edge, request.grade, request.options) { progress ->
                                 when (progress.optString("event")) {
                                     "source" -> {
-                                        val original = BitmapFactory.decodeFile(session.file(progress, "file").path)
-                                        scope.launch { source = original }
+                                        val path = session.file(progress, "file").path
+                                        if (path != lastSourcePath) {
+                                            lastSourcePath = path
+                                            val original = BitmapFactory.decodeFile(path)
+                                            scope.launch { source = original }
+                                        }
                                     }
                                 }
                             }
                             when (event.getString("event")) {
                                 "view" -> {
                                     val result = BitmapFactory.decodeFile(session.file(event, "file").path)
-                                    val original = BitmapFactory.decodeFile(session.file(event, "source").path)
+                                    val srcPath = session.file(event, "source").path
+                                    val original = if (srcPath != lastSourcePath) {
+                                        lastSourcePath = srcPath
+                                        BitmapFactory.decodeFile(srcPath)
+                                    } else {
+                                        null
+                                    }
                                     val thumbnail = result?.toLookThumbnail()
+                                    val isQuick = event.optBoolean("quick")
                                     withContext(Dispatchers.Main) {
                                         styled = result
-                                        source = original
+                                        if (original != null) source = original
                                         if (thumbnail != null) thumbnails[request.profile] = thumbnail
-                                        message = if (event.optBoolean("quick")) "快速预览" else "精确预览"
-                                    }
-                                    if (event.optBoolean("quick") && request.operation == "preview") {
-                                        val refined = session.run("exact", request.profile, request.edge, request.grade)
-                                        val precise = BitmapFactory.decodeFile(session.file(refined, "file").path)
-                                        val exactSource = BitmapFactory.decodeFile(session.file(refined, "source").path)
-                                        val exactThumbnail = precise?.toLookThumbnail()
-                                        withContext(Dispatchers.Main) {
-                                            styled = precise
-                                            source = exactSource
-                                            if (exactThumbnail != null) thumbnails[request.profile] = exactThumbnail
-                                            message = "精确预览"
+                                        message = if (isQuick) "快速预览" else "精确预览"
+                                        if (isQuick && request.operation == "preview" && !disposed.get()) {
+                                            exactJob.getAndSet(
+                                                scope.launch {
+                                                    delay(900)
+                                                    if (!disposed.get() && !export.running) {
+                                                        submit("exact")
+                                                    }
+                                                },
+                                            )?.cancel()
                                         }
                                     }
                                 }
                                 else -> {
                                     val image = BitmapFactory.decodeFile(session.file(event, "file").path)
+                                        ?: error("无法读取显影输出图像")
                                     val frames = event.optInt("count", 0)
                                     val images = if (frames > 0) List(frames) { index ->
-                                        val height = image.height / frames
+                                        val height = (image.height / frames).coerceAtLeast(1)
                                         Bitmap.createBitmap(image, 0, index * height, image.width, height)
                                     } else emptyList()
                                     withContext(Dispatchers.Main) {
@@ -229,12 +256,18 @@ internal fun JcamScreen(
                                     }
                                 }
                             }
+                        } catch (_: JcamRuntime.CommandCancelledException) {
+                            currentCoroutineContext().ensureActive()
+                            hasQueuedFollowUp = true
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (error: Exception) {
-                            withContext(Dispatchers.Main) { message = error.message ?: "显影失败" }
+                        } catch (error: Throwable) {
+                            val msg = if (error is OutOfMemoryError) "内存不足，请切换较小预览尺寸" else (error.message ?: "显影失败")
+                            withContext(Dispatchers.Main) { message = msg }
                         } finally {
-                            withContext(Dispatchers.Main) { busy = false }
+                            if (!hasQueuedFollowUp) {
+                                withContext(Dispatchers.Main) { busy = false }
+                            }
                         }
                     }
                 } finally {
@@ -243,8 +276,8 @@ internal fun JcamScreen(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
-            message = error.message ?: "显影运行环境无法打开"
+        } catch (error: Throwable) {
+            message = if (error is OutOfMemoryError) "内存不足，无法打开显影" else (error.message ?: "显影运行环境无法打开")
             failed = true
             busy = false
         }
@@ -258,7 +291,8 @@ internal fun JcamScreen(
     }
 
     val preview = playback.getOrNull(playingFrame) ?: response ?: styled ?: source
-    val enabled = !busy && !failed && !export.running
+    val enabled = styled != null && !failed && !export.running
+    val exportEnabled = !busy && enabled
     FilmEditorLayout(
         engine = FilmEngines.JTL,
         panel = panel,
@@ -293,7 +327,7 @@ internal fun JcamScreen(
         },
         footer = {
             BackgroundFilmSaveFooter(
-                enabled = enabled && styled != null,
+                enabled = exportEnabled,
                 exporting = export.running,
                 exportText = export.progressText,
                 progress = export.progress,

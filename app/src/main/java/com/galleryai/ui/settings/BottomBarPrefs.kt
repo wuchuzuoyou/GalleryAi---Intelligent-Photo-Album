@@ -19,6 +19,7 @@ object BottomBarPrefs {
     private const val KEY_VIBRANCY = "bar_vibrancy"
     private const val KEY_SHADOW = "bar_shadow"
     private const val KEY_GRIP = "bar_adaptive_grip"
+    private const val KEY_BOTTOM_FADE = "photo_bottom_fade"
     private const val KEY_HDR_XDR = "hdr_xdr"
     private const val KEY_AI_LUT = "ai_lut_advice"
     private const val KEY_ALBUM_COVERS = "album_covers"
@@ -58,25 +59,17 @@ object BottomBarPrefs {
         sp(context).edit().putBoolean(KEY_GLASS, value).apply()
     }
 
-    private const val KEY_GLASS_RESTORED = "glass_restored_v480"
+    private const val KEY_GLASS_RESTORED = "glass_restored_apple_v1"
 
     /**
-     * 一次性迁移(v4.8.0):把悬浮底栏恢复成 3.10.35(vc124)的液态玻璃默认观感。
-     *
-     * 起因:参照包 3.10.35 与当前 HEAD 的玻璃代码 `git diff` 零差异,所以"观感不对"
-     * 只可能来自设备上的偏好值——测试期用 run-as 改 prefs 做 A/B,可能留下
-     * `glass_nav=false` 或 `bar_style=blur`(两者都会让底栏不走 `ReferenceLiquidBar`),
-     * 也可能把参数调歪。这里覆盖一次并打标记,之后用户怎么调都不再干预。
-     *
-     * 清参数键而不是写数值:缺失键会让 [tweaks] 回落到设计默认(19dp 模糊 / 58% 浓度 /
-     * 13dp 折射 / 16% 边缘 / 0.68 高光 / 色散与色彩增强开 / 投影 1.0 / 药丸 0.26+1.0+0.55)。
+     * 首次运行默认启用 Liquid Glass 悬浮胶囊底栏。
      */
     fun restoreOriginalGlassOnce(context: Context) {
         val p = sp(context)
         if (p.getBoolean(KEY_GLASS_RESTORED, false)) return
         p.edit()
             .putBoolean(KEY_GLASS, true)
-            .putString(KEY_STYLE, STYLE_BLUR)
+            .putString(KEY_STYLE, STYLE_LIQUID)
             .remove(KEY_BLUR_RADIUS)
             .remove(KEY_TINT_ALPHA)
             .remove(KEY_REFRACTION)
@@ -90,16 +83,15 @@ object BottomBarPrefs {
             .remove("pill_border")
             .putBoolean(KEY_GLASS_RESTORED, true)
             .apply()
-        android.util.Log.i("BottomBarPrefs", "restoreOriginalGlassOnce: 恢复液态玻璃默认观感")
+        android.util.Log.i("BottomBarPrefs", "restoreOriginalGlassOnce: 启用 Apple Liquid Glass 默认体验")
     }
 
     fun style(context: Context): String {
         val s = sp(context).getString(KEY_STYLE, null)
-        // 历史 liquid 使用的是轻折射效果，强液态使用独立的持久化标识。
         return when (s) {
             STYLE_BLUR, STYLE_LIQUID -> s
-            null -> STYLE_BLUR
-            else -> STYLE_BLUR.also { setStyle(context, it) }
+            null -> STYLE_LIQUID
+            else -> STYLE_LIQUID.also { setStyle(context, it) }
         }
     }
 
@@ -141,11 +133,27 @@ object BottomBarPrefs {
             .apply()
     }
 
-    /** 自适应握持:滑动开始的手指在哪半边,底栏就移到哪半边。 */
-    fun adaptiveGrip(context: Context): Boolean = sp(context).getBoolean(KEY_GRIP, true)
+    /**
+     * 自适应握持:滑动开始的手指在哪半边,底栏就移到哪半边。
+     *
+     * 默认**关闭**(2026-12-03):底栏固定在底部居中,不再跟手左右跑;开启后照片页底部的
+     * 渐进模糊会一并关掉——底栏可能移到侧边,底部整条模糊带就不再对得上它。
+     */
+    fun adaptiveGrip(context: Context): Boolean = sp(context).getBoolean(KEY_GRIP, false)
 
     fun setAdaptiveGrip(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(KEY_GRIP, value).apply()
+    }
+
+    /**
+     * 照片页底部渐进模糊（独立开关）。
+     *
+     * 与自适应握持是「与」关系：握持开启时底栏会滑到侧边，底部整条模糊带对不上，强制不画。
+     */
+    fun bottomFade(context: Context): Boolean = sp(context).getBoolean(KEY_BOTTOM_FADE, true)
+
+    fun setBottomFade(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_BOTTOM_FADE, value).apply()
     }
 
     /** 超动态显示(小米相册式 HDR/XDR):查看 Ultra HDR 照片时窗口切 HDR 色彩模式。 */
@@ -174,11 +182,26 @@ object BottomBarPrefs {
     }
 
     private const val KEY_DEFAULT_LAYOUT = "photo_default_layout"
+    private const val KEY_FILM_CANVAS = "film_canvas_mode"
+    const val FILM_CANVAS_SYSTEM = "system"
+    const val FILM_CANVAS_WHITE = "white"
+    const val FILM_CANVAS_DARK = "dark"
 
-    /** 照片主页默认布局挡位:0=拼贴(自适应) 1=3列方格 2=4列方格(v4.7.0 起整体放大一档)。 */
-    fun defaultLayout(context: Context): Int = sp(context).getInt(KEY_DEFAULT_LAYOUT, 1)
+    /**
+     * 照片主页默认布局挡位:0=拼贴(自适应) 1=3列方格 2=4列方格(v4.7.0 起整体放大一档)。
+     * 默认**拼贴**(2026-12-03):照片按真实比例完整显示、不裁切。
+     */
+    fun defaultLayout(context: Context): Int = sp(context).getInt(KEY_DEFAULT_LAYOUT, 0)
 
     fun setDefaultLayout(context: Context, value: Int) {
         sp(context).edit().putInt(KEY_DEFAULT_LAYOUT, value.coerceIn(0, 2)).apply()
+    }
+
+    /** 显影工作台画布背景模式：system(跟随系统，默认) / white(纯白亮室) / dark(纯黑暗房)。 */
+    fun filmCanvasMode(context: Context): String =
+        sp(context).getString(KEY_FILM_CANVAS, FILM_CANVAS_SYSTEM) ?: FILM_CANVAS_SYSTEM
+
+    fun setFilmCanvasMode(context: Context, mode: String) {
+        sp(context).edit().putString(KEY_FILM_CANVAS, mode).apply()
     }
 }

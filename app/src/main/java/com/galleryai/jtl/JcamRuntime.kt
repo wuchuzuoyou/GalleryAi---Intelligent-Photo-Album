@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
@@ -55,7 +56,14 @@ internal object JcamRuntime {
     private fun prepare(context: Context): File {
         val native = nativeDir(context)
         val data = File(context.cacheDir, "jcam-014-export-${native.path.hashCode().toUInt()}")
-        if (File(data, "jtl/gallery_entry.py").isFile) return data
+        val entryFile = File(data, "jtl/gallery_entry.py")
+        if (entryFile.isFile) {
+            val expected = context.assets.open("jcam_gallery_entry.py").use { it.readBytes() }
+            if (!entryFile.readBytes().contentEquals(expected)) {
+                entryFile.writeBytes(expected)
+            }
+            return data
+        }
         val stage = Files.createTempDirectory(context.cacheDir.toPath(), "jcam-init-").toFile()
         try {
             ZipInputStream(context.assets.open(ARCHIVE).buffered()).use { zip ->
@@ -156,6 +164,8 @@ internal object JcamRuntime {
         return normalized
     }
 
+    class CommandCancelledException : CancellationException("已取消显影")
+
     class Session internal constructor(private val job: File, private val stderr: File, private val process: Process) : AutoCloseable {
         private val input = process.inputStream.bufferedReader()
         private val output = process.outputStream.bufferedWriter()
@@ -163,6 +173,12 @@ internal object JcamRuntime {
 
         fun file(event: JSONObject, key: String): File = child(job, event.getString(key)).also {
             check(it.isFile) { "显影输出缺失 ${it.name}" }
+        }
+
+        fun requestCancel() {
+            runCatching {
+                if (job.isDirectory) File(job, "cancel").writeText("1")
+            }
         }
 
         @Synchronized
@@ -185,7 +201,7 @@ internal object JcamRuntime {
                 if (matching != id && matching != 0 && matching != -1) continue
                 when (kind) {
                     "error" -> error(event.optString("text"))
-                    "cancelled" -> throw java.util.concurrent.CancellationException("已取消显影")
+                    "cancelled" -> throw CommandCancelledException()
                     "view", "exported", "layer", "motion" -> if (matching == id) return event
                     else -> onEvent(event)
                 }

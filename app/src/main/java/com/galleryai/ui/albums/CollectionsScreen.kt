@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -35,39 +37,56 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.galleryai.ui.animation.SharedKeys
-import com.galleryai.ui.animation.gallerySharedElement
-import com.galleryai.ui.theme.Ink
+import com.galleryai.data.AlbumBucket
+import com.galleryai.data.MediaStoreScanner.MediaItem
+import com.galleryai.data.MediaType
+import com.galleryai.data.VirtualBuckets
+import com.galleryai.ui.components.AppleGlassCircleButton
+import com.galleryai.ui.components.AppleGroupedCard
+import com.galleryai.ui.components.AppleHairlineDivider
+import com.galleryai.ui.components.AppleIconBadge
+import com.galleryai.ui.components.AppleLargeTitleBar
+import com.galleryai.ui.components.AppleSectionHeader
+import com.galleryai.ui.components.EmptyState
+import com.galleryai.ui.components.appleGlassModifier
+import com.galleryai.ui.theme.AppleTheme
 import com.galleryai.ui.theme.MotionSpec
 import com.galleryai.ui.theme.PageInsets
 import com.galleryai.ui.theme.Radius
@@ -75,20 +94,77 @@ import com.galleryai.viewmodel.LibraryViewModel
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
+import com.kyant.shapes.Capsule
 import kotlinx.coroutines.delay
 
-/** 进程级记忆:相册卡片首次入场已播过的 key,返回不重播。 */
+/** 进程级记忆：首屏相册卡片首次入场已播过的 key，切回时不重播。 */
 private object AlbumEntranceSeen {
     val keys = java.util.Collections.synchronizedSet(HashSet<String>())
 }
 
+private enum class CollectionsSortMode(val label: String) {
+    RECENT("最新"),
+    COUNT("数量"),
+}
+
+private data class CollectionsSummary(
+    val favoriteCover: MediaItem?,
+    val rawCount: Int,
+    val latestRaw: MediaItem?,
+    val videoCount: Int,
+    val latestVideo: MediaItem?,
+    val rawBucketIds: Set<Long>,
+)
+
+private data class SmartCollectionItem(
+    val key: String,
+    val title: String,
+    val count: Int,
+    val cover: MediaItem?,
+    val accentColor: Color,
+    val secondaryAccent: Color,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
+private fun summarizeLibrary(
+    media: List<MediaItem>,
+    favoriteIds: Set<String>,
+): CollectionsSummary {
+    var favoriteCover: MediaItem? = null
+    var rawCount = 0
+    var latestRaw: MediaItem? = null
+    var videoCount = 0
+    var latestVideo: MediaItem? = null
+    val rawBuckets = HashSet<Long>()
+
+    for (item in media) {
+        if (favoriteCover == null && item.uri.toString() in favoriteIds) {
+            favoriteCover = item
+        }
+        if (item.displayName.endsWith(".dng", ignoreCase = true)) {
+            rawCount++
+            if (latestRaw == null) latestRaw = item
+            rawBuckets.add(item.bucketId)
+        }
+        if (item.mediaType == MediaType.VIDEO) {
+            videoCount++
+            if (latestVideo == null) latestVideo = item
+        }
+    }
+    return CollectionsSummary(
+        favoriteCover = favoriteCover,
+        rawCount = rawCount,
+        latestRaw = latestRaw,
+        videoCount = videoCount,
+        latestVideo = latestVideo,
+        rawBucketIds = rawBuckets,
+    )
+}
+
 /**
- * "相册"页:统一大标题栏 + 立体景深相册卡片(双层投影 + 顶光内描边 + 视差按压)
- * + 特制立体「收藏」入口卡。
- *
- * [showCovers] = false 时进入简洁模式:圆角分组卡片列表,不加载封面。
+ * 「相册」页：Apple iOS / Leica 编辑感分区排布 + 智能精选快访（收藏 / RAW / 视频）
+ * + 实体相纸堆叠相册封面（标题与计数沉底留白，照片本体零遮挡）+ 列表视图。
  */
 @Composable
 fun CollectionsScreen(
@@ -100,273 +176,327 @@ fun CollectionsScreen(
     animSpeed: Float = 1f,
 ) {
     val albums by viewModel.albums.collectAsState()
+    val media by viewModel.media.collectAsState()
     val favoriteIds by viewModel.favoriteIds.collectAsState()
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     val contentBackdrop = rememberLayerBackdrop()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var coversVisible by remember(showCovers) { mutableStateOf(showCovers) }
+    var sortMode by rememberSaveable { mutableStateOf(CollectionsSortMode.RECENT) }
+    val apple = AppleTheme.colors
 
-    val isScrolled by remember(showCovers) {
+    val summary = remember(media, favoriteIds) { summarizeLibrary(media, favoriteIds) }
+    val displayedAlbums = remember(albums, sortMode) {
+        when (sortMode) {
+            CollectionsSortMode.RECENT -> albums
+            CollectionsSortMode.COUNT -> albums.sortedByDescending { it.count }
+        }
+    }
+
+    val isScrolled by remember(coversVisible) {
         derivedStateOf {
-            if (showCovers) {
+            if (coversVisible) {
                 gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 6
             } else {
                 listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 6
             }
         }
     }
-    val titleProgress: () -> Float = remember(showCovers) {
+    val titleProgress: () -> Float = remember(coversVisible) {
         {
-            val idx = if (showCovers) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
-            val off = if (showCovers) gridState.firstVisibleItemScrollOffset else listState.firstVisibleItemScrollOffset
+            val idx = if (coversVisible) gridState.firstVisibleItemIndex else listState.firstVisibleItemIndex
+            val off = if (coversVisible) gridState.firstVisibleItemScrollOffset else listState.firstVisibleItemScrollOffset
             if (idx > 0) 1f else (off / 140f).coerceIn(0f, 1f)
         }
     }
 
-    val totalCollections = albums.size + if (favoriteIds.isNotEmpty()) 1 else 0
+    val smartItems = remember(summary, favoriteIds.size) {
+        buildList {
+            add(
+                SmartCollectionItem(
+                    key = "smart_favorites",
+                    title = "个人收藏",
+                    count = favoriteIds.size,
+                    cover = summary.favoriteCover,
+                    accentColor = Color(0xFFFF375F),
+                    secondaryAccent = Color(0xFFBE123C),
+                    icon = Icons.Filled.Favorite,
+                    onClick = onOpenFavorites,
+                ),
+            )
+            if (summary.rawCount > 0) {
+                add(
+                    SmartCollectionItem(
+                        key = "smart_raw",
+                        title = "RAW 底片",
+                        count = summary.rawCount,
+                        cover = summary.latestRaw,
+                        accentColor = Color(0xFFFF9F0A),
+                        secondaryAccent = Color(0xFFB45309),
+                        icon = Icons.Filled.Camera,
+                        onClick = { onOpenAlbum(VirtualBuckets.RAW, "RAW 底片") },
+                    ),
+                )
+            }
+            if (summary.videoCount > 0) {
+                add(
+                    SmartCollectionItem(
+                        key = "smart_videos",
+                        title = "视频",
+                        count = summary.videoCount,
+                        cover = summary.latestVideo,
+                        accentColor = Color(0xFF0A84FF),
+                        secondaryAccent = Color(0xFF1D4ED8),
+                        icon = Icons.Filled.Videocam,
+                        onClick = { onOpenAlbum(VirtualBuckets.VIDEOS, "视频") },
+                    ),
+                )
+            }
+        }
+    }
 
-    Box(Modifier.fillMaxSize()) {
-        // 内容层:挂在 contentBackdrop 之内,与顶栏同级隔离
+    val subtitleText = when {
+        displayedAlbums.isNotEmpty() && media.isNotEmpty() -> "${displayedAlbums.size} 个相册 · ${media.size} 项"
+        displayedAlbums.isNotEmpty() -> "${displayedAlbums.size} 个相册"
+        else -> null
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (coversVisible) apple.background else apple.groupedBackground),
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .layerBackdrop(contentBackdrop),
         ) {
-            if (!showCovers) {
+            if (!coversVisible) {
                 CollectionsFolderList(
                     listState = listState,
-                    albums = albums,
-                    favoriteCount = favoriteIds.size,
+                    albums = displayedAlbums,
+                    smartItems = smartItems,
+                    rawBucketIds = summary.rawBucketIds,
                     statusBarTop = statusBarTop,
                     extraBottomPadding = extraBottomPadding,
-                    onOpenFavorites = onOpenFavorites,
                     onOpenAlbum = onOpenAlbum,
                 )
             } else {
                 CollectionsCoverGrid(
                     gridState = gridState,
-                    albums = albums,
-                    favoriteCount = favoriteIds.size,
+                    albums = displayedAlbums,
+                    smartItems = smartItems,
+                    rawBucketIds = summary.rawBucketIds,
+                    sortMode = sortMode,
                     statusBarTop = statusBarTop,
                     extraBottomPadding = extraBottomPadding,
                     animSpeed = animSpeed,
-                    onOpenFavorites = onOpenFavorites,
                     onOpenAlbum = onOpenAlbum,
                 )
             }
         }
 
-        // 统一毛玻璃大标题栏(位于 contentBackdrop 之外,覆盖至状态栏顶部)
-        CollectionsTitleBar(
-            count = totalCollections,
+        AppleLargeTitleBar(
+            title = "相册",
+            subtitle = subtitleText,
             statusBarTop = statusBarTop,
             titleProgress = titleProgress,
             scrolled = isScrolled,
             backdrop = contentBackdrop,
+            barTint = if (coversVisible) apple.background else apple.groupedBackground,
+            trailingActions = {
+                if (displayedAlbums.size > 1) {
+                    GlassSortPill(
+                        label = sortMode.label,
+                        backdrop = contentBackdrop,
+                        onClick = {
+                            sortMode = if (sortMode == CollectionsSortMode.RECENT) {
+                                CollectionsSortMode.COUNT
+                            } else {
+                                CollectionsSortMode.RECENT
+                            }
+                        },
+                    )
+                }
+                AppleGlassCircleButton(
+                    onClick = { coversVisible = !coversVisible },
+                    backdrop = contentBackdrop,
+                ) {
+                    Icon(
+                        imageVector = if (coversVisible) {
+                            Icons.AutoMirrored.Filled.FormatListBulleted
+                        } else {
+                            Icons.Filled.GridView
+                        },
+                        contentDescription = if (coversVisible) "切到列表视图" else "切到封面视图",
+                        tint = apple.label,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            },
         )
+    }
+}
+
+@Composable
+private fun GlassSortPill(
+    label: String,
+    backdrop: Backdrop?,
+    onClick: () -> Unit,
+) {
+    val apple = AppleTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = MotionSpec.springSnappy(),
+        label = "glassSortScale",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .height(38.dp)
+                .then(appleGlassModifier(backdrop = backdrop, shape = Capsule(), shadowRadius = 8.dp))
+                .padding(horizontal = 12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.SwapVert,
+                contentDescription = "切换相册排序",
+                tint = apple.label,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = apple.label,
+            )
+        }
     }
 }
 
 @Composable
 private fun CollectionsCoverGrid(
     gridState: LazyGridState,
-    albums: List<com.galleryai.data.AlbumBucket>,
-    favoriteCount: Int,
+    albums: List<AlbumBucket>,
+    smartItems: List<SmartCollectionItem>,
+    rawBucketIds: Set<Long>,
+    sortMode: CollectionsSortMode,
     statusBarTop: Dp,
     extraBottomPadding: Dp,
     animSpeed: Float,
-    onOpenFavorites: () -> Unit,
     onOpenAlbum: (Long, String) -> Unit,
 ) {
-    val hasFav = favoriteCount > 0
-    val cardShape = RoundedCornerShape(Radius.card)
+    val apple = AppleTheme.colors
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = PageInsets.H + PageInsets.Cell,
-            top = statusBarTop + 74.dp,
+            top = statusBarTop + 76.dp,
             end = PageInsets.H + PageInsets.Cell,
             bottom = 24.dp + extraBottomPadding,
         ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        if (hasFav) {
-            item(key = "favorites") {
-                AlbumCard(
-                    cardKey = "favorites",
-                    enterIndex = 0,
-                    title = "收藏",
-                    count = favoriteCount,
-                    coverModel = null,
-                    isFavoritesCard = true,
-                    shape = cardShape,
-                    sharedKey = SharedKeys.FAV_CARD,
-                    sharedDurations = (380 * animSpeed).toInt() to (320 * animSpeed).toInt(),
-                    onClick = onOpenFavorites,
-                )
-            }
+        item(key = "smart_section", span = { GridItemSpan(2) }) {
+            SmartCollectionsSection(items = smartItems)
         }
-        itemsIndexed(albums, key = { _, it -> it.bucketId }) { index, album ->
-            AlbumCard(
-                cardKey = "album_${album.bucketId}",
-                enterIndex = index + if (hasFav) 1 else 0,
-                title = album.name,
-                count = album.count,
-                coverModel = album.cover.uri,
-                isFavoritesCard = false,
-                shape = cardShape,
-                sharedKey = SharedKeys.albumCard(album.bucketId),
-                sharedDurations = (380 * animSpeed).toInt() to (320 * animSpeed).toInt(),
-                onClick = { onOpenAlbum(album.bucketId, album.name) },
-            )
-        }
-    }
-}
 
-@Composable
-private fun CollectionsFolderList(
-    listState: LazyListState,
-    albums: List<com.galleryai.data.AlbumBucket>,
-    favoriteCount: Int,
-    statusBarTop: Dp,
-    extraBottomPadding: Dp,
-    onOpenFavorites: () -> Unit,
-    onOpenAlbum: (Long, String) -> Unit,
-) {
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = PageInsets.H + PageInsets.Cell,
-            end = PageInsets.H + PageInsets.Cell,
-            top = statusBarTop + 74.dp,
-            bottom = 24.dp + extraBottomPadding,
-        ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (favoriteCount > 0) {
-            item(key = "favorites") {
-                FolderRow(
-                    name = "收藏",
-                    count = favoriteCount,
-                    isFavorites = true,
-                    onClick = onOpenFavorites,
-                )
-            }
-        }
-        items(count = albums.size, key = { albums[it].bucketId }) { i ->
-            val album = albums[i]
-            FolderRow(
-                name = album.name,
-                count = album.count,
-                isFavorites = false,
-                onClick = { onOpenAlbum(album.bucketId, album.name) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CollectionsTitleBar(
-    count: Int,
-    statusBarTop: Dp,
-    titleProgress: () -> Float,
-    scrolled: Boolean,
-    backdrop: Backdrop,
-) {
-    val barTint = MaterialTheme.colorScheme.background
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val barH = 66.dp
-    val headerTotalH = statusBarTop + barH
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(headerTotalH + 16.dp),
-    ) {
-        if (scrolled) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(headerTotalH)
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { RectangleShape },
-                        effects = { blur(16.dp.toPx()) },
-                        highlight = null,
-                        shadow = null,
-                        innerShadow = null,
-                        onDrawSurface = {
-                            drawRect(
-                                Brush.verticalGradient(
-                                    0f to barTint.copy(alpha = 0.94f),
-                                    0.45f to barTint.copy(alpha = 0.89f),
-                                    1f to barTint.copy(alpha = 0.84f),
-                                ),
-                            )
-                        },
-                    ),
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = headerTotalH - 0.5.dp)
-                    .height(0.5.dp)
-                    .background(onSurface.copy(alpha = 0.05f)),
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = headerTotalH)
-                    .height(16.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0f to barTint.copy(alpha = 0.22f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-        } else {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(headerTotalH)
-                    .background(barTint),
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = statusBarTop, start = PageInsets.H + PageInsets.Cell, end = PageInsets.H + PageInsets.Cell)
-                .height(barH),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.graphicsLayer {
-                    val s = 1f - 0.35f * titleProgress().coerceIn(0f, 1f)
-                    scaleX = s
-                    scaleY = s
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                },
-            ) {
-                Text(
-                    "相册",
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Ink.primary,
-                    maxLines = 1,
-                )
-                if (count > 0) {
-                    Spacer(Modifier.width(8.dp))
+        if (albums.isNotEmpty()) {
+            item(key = "albums_header", span = { GridItemSpan(2) }) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                ) {
                     Text(
-                        text = "$count",
-                        fontSize = 14.sp,
+                        text = "我的相册",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        color = apple.label,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${albums.size} 个合集 · 按${sortMode.label}",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Ink.muted,
-                        modifier = Modifier.padding(bottom = 5.dp),
+                        color = apple.secondaryLabel,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
+
+            itemsIndexed(albums, key = { _, it -> it.bucketId }) { index, album ->
+                EditorialAlbumCard(
+                    cardKey = "album_${album.bucketId}",
+                    enterIndex = index,
+                    album = album,
+                    hasRaw = album.bucketId in rawBucketIds,
+                    animSpeed = animSpeed,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = MotionSpec.page(animSpeed),
+                        fadeOutSpec = null,
+                    ),
+                    onClick = { onOpenAlbum(album.bucketId, album.name) },
+                )
+            }
+        } else {
+            item(key = "albums_empty", span = { GridItemSpan(2) }) {
+                EmptyState(
+                    title = "暂无相册文件夹",
+                    subtitle = "拍摄或导入照片后，文件夹合集会自动出现在这里",
+                    modifier = Modifier.padding(top = 48.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartCollectionsSection(items: List<SmartCollectionItem>) {
+    val apple = AppleTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "快速访问",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = apple.secondaryLabel,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        if (items.size == 1) {
+            SmartCollectionBanner(spec = items.first())
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items.forEach { spec ->
+                    SmartCollectionBentoCard(
+                        spec = spec,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -374,182 +504,56 @@ private fun CollectionsTitleBar(
     }
 }
 
-/** Windows 文件夹黄色(经典资源管理器文件夹配色)。 */
-private val WIN_FOLDER_YELLOW = Color(0xFFF6C243)
-
 @Composable
-private fun FolderRow(
-    name: String,
-    count: Int,
-    isFavorites: Boolean,
-    onClick: () -> Unit,
-) {
+private fun SmartCollectionBanner(spec: SmartCollectionItem) {
+    val apple = AppleTheme.colors
+    val shape = RoundedCornerShape(Radius.card)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.98f else 1f,
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.975f else 1f,
         animationSpec = MotionSpec.springSnappy(),
-        label = "folderRowPress",
-    )
-    val rowShape = RoundedCornerShape(Radius.row)
-    Surface(
-        shape = rowShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .border(
-                width = 0.6.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                shape = rowShape,
-            )
-            .clip(rowShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            ),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(
-                        color = if (isFavorites) Color(0x1AE5484D) else Color(0x1AF6C243),
-                        shape = RoundedCornerShape(10.dp),
-                    ),
-            ) {
-                Icon(
-                    imageVector = if (isFavorites) Icons.Filled.Favorite else Icons.Filled.Folder,
-                    contentDescription = null,
-                    tint = if (isFavorites) Color(0xFFE5484D) else WIN_FOLDER_YELLOW,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "$count 个项目",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = Ink.muted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AlbumCard(
-    cardKey: String,
-    enterIndex: Int,
-    title: String,
-    count: Int,
-    coverModel: Any?,
-    isFavoritesCard: Boolean,
-    shape: RoundedCornerShape,
-    onClick: () -> Unit,
-    sharedKey: String? = null,
-    sharedDurations: Pair<Int, Int> = 380 to 320,
-) {
-    // 首次入场轻量级瀑布淡入+上浮(只播一次)
-    val shouldAnimate = remember(cardKey) { AlbumEntranceSeen.keys.add(cardKey) }
-    val enterAnim = remember(cardKey) { Animatable(if (shouldAnimate) 0f else 1f) }
-    LaunchedEffect(cardKey) {
-        if (shouldAnimate && enterAnim.value < 1f) {
-            delay((enterIndex.coerceAtMost(7) * 38L))
-            enterAnim.animateTo(1f, tween(340, easing = MotionSpec.emphasized))
-        }
-    }
-
-    // 实体按压回弹 + 封面轻微视差放大
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = MotionSpec.springSnappy(),
-        label = "albumCardScale",
-    )
-    val coverScale by animateFloatAsState(
-        targetValue = if (pressed) 1.05f else 1f,
-        animationSpec = MotionSpec.springSnappy(),
-        label = "albumCoverParallax",
+        label = "smartBannerScale",
     )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.42f)
+            .height(84.dp)
             .graphicsLayer {
-                val e = enterAnim.value
-                alpha = e
-                translationY = (1f - e) * 18.dp.toPx()
-                val s = cardScale * (0.96f + 0.04f * e)
-                scaleX = s
-                scaleY = s
+                scaleX = scale
+                scaleY = scale
             }
-            // 柔和环境投影:让卡片真正从纯白背景上浮起
             .dropShadow(
                 shape = shape,
-                shadow = Shadow(radius = 12.dp, color = Color.Black, alpha = 0.11f),
-            )
-            .then(
-                if (sharedKey != null) {
-                    Modifier.gallerySharedElement(sharedKey, durations = sharedDurations)
-                } else Modifier
+                shadow = Shadow(
+                    radius = 12.dp,
+                    color = Color.Black,
+                    alpha = if (apple.isDark) 0.28f else 0.08f,
+                ),
             )
             .clip(shape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = spec.onClick,
             ),
     ) {
-        if (isFavoritesCard) {
-            FavoritesCardBackground()
-        } else if (coverModel != null) {
+        if (spec.cover != null) {
             AsyncImage(
-                model = coverModel,
-                contentDescription = title,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = coverScale
-                        scaleY = coverScale
-                    },
+                model = spec.cover.uri,
+                contentDescription = spec.title,
                 contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
             )
-            // 非线性底部暗角:上半部分保留原片通透亮丽,仅下方衬托标题可读性
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.42f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.68f),
+                        Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 0.62f),
+                            0.65f to Color.Black.copy(alpha = 0.36f),
+                            1f to Color.Black.copy(alpha = 0.22f),
                         ),
                     ),
             )
@@ -557,65 +561,187 @@ private fun AlbumCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = title.firstOrNull()?.toString() ?: " ",
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                )
-            }
-        }
-
-        // 右上角磨砂数量胶囊
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-                .background(
-                    color = Color.Black.copy(alpha = 0.36f),
-                    shape = CircleShape,
-                )
-                .border(
-                    width = 0.6.dp,
-                    color = Color.White.copy(alpha = 0.25f),
-                    shape = CircleShape,
-                )
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-        ) {
-            Text(
-                text = "$count",
-                color = Color.White.copy(alpha = 0.95f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                spec.accentColor.copy(alpha = 0.88f),
+                                spec.secondaryAccent,
+                            ),
+                        ),
+                    ),
             )
         }
 
-        // 左下角相册名
-        Text(
-            text = title,
-            color = Color.White,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(Color.White.copy(alpha = 0.20f), CircleShape)
+                    .border(0.7.dp, Color.White.copy(alpha = 0.36f), CircleShape),
+            ) {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = spec.title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+                Text(
+                    text = if (spec.count > 0) "${spec.count} 项精选" else "在照片页点收藏即可收入",
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.84f),
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(0.7.dp, Color.White.copy(alpha = 0.28f), shape),
+        )
+    }
+}
+
+@Composable
+private fun SmartCollectionBentoCard(
+    spec: SmartCollectionItem,
+    modifier: Modifier = Modifier,
+) {
+    val apple = AppleTheme.colors
+    val shape = RoundedCornerShape(16.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = MotionSpec.springSnappy(),
+        label = "smartBentoScale",
+    )
+
+    Box(
+        modifier = modifier
+            .height(106.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .dropShadow(
+                shape = shape,
+                shadow = Shadow(
+                    radius = 10.dp,
+                    color = Color.Black,
+                    alpha = if (apple.isDark) 0.28f else 0.08f,
+                ),
+            )
+            .clip(shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = spec.onClick,
+            ),
+    ) {
+        if (spec.cover != null) {
+            AsyncImage(
+                model = spec.cover.uri,
+                contentDescription = spec.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.08f),
+                            0.45f to Color.Black.copy(alpha = 0.14f),
+                            1.0f to Color.Black.copy(alpha = 0.72f),
+                        ),
+                    ),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                spec.accentColor.copy(alpha = 0.88f),
+                                spec.secondaryAccent,
+                            ),
+                        ),
+                    ),
+            )
+        }
+
+        // 左上角语义图标徽章
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(9.dp)
+                .size(26.dp)
+                .background(spec.accentColor.copy(alpha = 0.88f), CircleShape)
+                .border(0.6.dp, Color.White.copy(alpha = 0.40f), CircleShape),
+        ) {
+            Icon(
+                imageVector = spec.icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-        )
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+        ) {
+            Text(
+                text = spec.title,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${spec.count} 项",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.84f),
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
 
-        // 顶光内描边:上沿亮、下沿微暗,形成实体玻璃/卡片厚度的边缘反射
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .border(
-                    width = 0.8.dp,
+                    width = 0.7.dp,
                     brush = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.45f),
-                        0.45f to Color.White.copy(alpha = 0.10f),
-                        1f to Color.Black.copy(alpha = 0.12f),
+                        0f to Color.White.copy(alpha = 0.36f),
+                        0.5f to Color.White.copy(alpha = 0.10f),
+                        1f to Color.Black.copy(alpha = 0.14f),
                     ),
                     shape = shape,
                 ),
@@ -623,53 +749,339 @@ private fun AlbumCard(
     }
 }
 
-/** 收藏卡片特制立体氛围背景:暖珊瑚渐变 + 柔光中心徽章 + 隐约斜卡叠影。 */
 @Composable
-private fun FavoritesCardBackground() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFFFB7185),
-                        Color(0xFFE11D48),
-                        Color(0xFF9F1239),
-                    ),
-                ),
-            ),
-    ) {
-        // 右上方柔光叠影:模拟相册背后的虚化卡片层叠感
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 12.dp, end = 22.dp)
-                .size(width = 64.dp, height = 46.dp)
-                .graphicsLayer {
-                    rotationZ = 10f
-                }
-                .background(
-                    Color.White.copy(alpha = 0.10f),
-                    RoundedCornerShape(10.dp),
-                )
-                .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
-        )
-        // 中心发光玻璃圆徽章 + 实心红心
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = 8.dp)
-                .size(54.dp)
-                .background(Color.White.copy(alpha = 0.18f), CircleShape)
-                .border(0.8.dp, Color.White.copy(alpha = 0.42f), CircleShape),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Favorite,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(26.dp),
+private fun EditorialAlbumCard(
+    cardKey: String,
+    enterIndex: Int,
+    album: AlbumBucket,
+    hasRaw: Boolean,
+    animSpeed: Float,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val apple = AppleTheme.colors
+    // 仅对首屏前 8 项做轻量瀑布入场，列表长滚动后新露出的条目立即显示避免闪烁空白
+    val shouldAnimate = remember(cardKey) {
+        enterIndex < 8 && AlbumEntranceSeen.keys.add(cardKey)
+    }
+    val enterAnim = remember(cardKey) { Animatable(if (shouldAnimate) 0f else 1f) }
+    LaunchedEffect(cardKey) {
+        if (shouldAnimate && enterAnim.value < 1f) {
+            delay(enterIndex * 26L)
+            enterAnim.animateTo(
+                1f,
+                tween((300 * animSpeed).toInt().coerceAtLeast(100), easing = MotionSpec.emphasized),
             )
         }
+    }
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        animationSpec = MotionSpec.springSnappy(),
+        label = "editorialCardScale",
+    )
+    val coverScale by animateFloatAsState(
+        targetValue = if (pressed) 1.045f else 1f,
+        animationSpec = MotionSpec.springSnappy(),
+        label = "editorialCoverParallax",
+    )
+
+    val coverShape = RoundedCornerShape(16.dp)
+    val stackShape = RoundedCornerShape(14.dp)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val e = enterAnim.value
+                alpha = e
+                translationY = (1f - e) * 14.dp.toPx()
+                val s = cardScale * (0.97f + 0.03f * e)
+                scaleX = s
+                scaleY = s
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // 实体相片叠层边缘：多图相册上方露出一层细腻的相纸卡边
+            if (album.count > 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp)
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .background(
+                            color = apple.tertiaryGrouped.copy(alpha = if (apple.isDark) 0.72f else 0.85f),
+                            shape = stackShape,
+                        )
+                        .border(
+                            width = 0.5.dp,
+                            color = apple.separator.copy(alpha = if (apple.isDark) 0.30f else 0.18f),
+                            shape = stackShape,
+                        ),
+                )
+            }
+
+            // 封面主体：纯净无遮挡照片 + 柔和环境投影 + 精细内描边（亮色截图不糊边）
+            Box(
+                modifier = Modifier
+                    .padding(top = if (album.count > 1) 4.dp else 0.dp)
+                    .fillMaxWidth()
+                    .aspectRatio(1.16f)
+                    .dropShadow(
+                        shape = coverShape,
+                        shadow = Shadow(
+                            radius = 10.dp,
+                            color = Color.Black,
+                            alpha = if (apple.isDark) 0.30f else 0.08f,
+                        ),
+                    )
+                    .clip(coverShape)
+                    .background(apple.tertiaryGrouped),
+            ) {
+                AsyncImage(
+                    model = album.cover.uri,
+                    contentDescription = album.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                        },
+                )
+
+                // 仅在封面为视频或文件夹含 RAW 时在右下角呈现一枚极简材质角标
+                if (album.cover.mediaType == MediaType.VIDEO) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(7.dp)
+                            .size(22.dp)
+                            .background(Color.Black.copy(alpha = 0.48f), CircleShape)
+                            .border(0.5.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "视频",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                } else if (hasRaw) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(7.dp)
+                            .background(Color.Black.copy(alpha = 0.46f), RoundedCornerShape(5.dp))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                    ) {
+                        Text(
+                            text = "RAW",
+                            color = Color.White.copy(alpha = 0.94f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
+                        )
+                    }
+                }
+
+                // 外框细边（高反差白底表情包/拼图不丢边界）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(
+                            width = 0.6.dp,
+                            color = if (apple.isDark) {
+                                Color.White.copy(alpha = 0.14f)
+                            } else {
+                                apple.separator.copy(alpha = 0.20f)
+                            },
+                            shape = coverShape,
+                        ),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = album.name,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = apple.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(1.dp))
+        Text(
+            text = if (hasRaw && !album.name.contains("RAW", ignoreCase = true)) {
+                "${album.count} 项 · 含 RAW"
+            } else {
+                "${album.count} 项"
+            },
+            fontSize = 12.5.sp,
+            color = apple.secondaryLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+@Composable
+private fun CollectionsFolderList(
+    listState: LazyListState,
+    albums: List<AlbumBucket>,
+    smartItems: List<SmartCollectionItem>,
+    rawBucketIds: Set<Long>,
+    statusBarTop: Dp,
+    extraBottomPadding: Dp,
+    onOpenAlbum: (Long, String) -> Unit,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            top = statusBarTop + 74.dp,
+            bottom = 24.dp + extraBottomPadding,
+        ),
+    ) {
+        if (smartItems.isNotEmpty()) {
+            item(key = "smart_group") {
+                AppleSectionHeader("快速访问", modifier = Modifier.padding(top = 6.dp))
+                AppleGroupedCard {
+                    smartItems.forEachIndexed { index, spec ->
+                        if (index > 0) {
+                            AppleHairlineDivider(insetStart = 58.dp)
+                        }
+                        SmartFolderRow(spec = spec)
+                    }
+                }
+            }
+        }
+
+        if (albums.isNotEmpty()) {
+            item(key = "albums_group") {
+                AppleSectionHeader("我的相册 (${albums.size})")
+                AppleGroupedCard {
+                    albums.forEachIndexed { index, album ->
+                        if (index > 0) {
+                            AppleHairlineDivider(insetStart = 72.dp)
+                        }
+                        AlbumFolderRow(
+                            album = album,
+                            hasRaw = album.bucketId in rawBucketIds,
+                            onClick = { onOpenAlbum(album.bucketId, album.name) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartFolderRow(spec: SmartCollectionItem) {
+    val apple = AppleTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = spec.onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        AppleIconBadge(icon = spec.icon, containerColor = spec.accentColor)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = spec.title,
+            fontSize = 16.sp,
+            color = apple.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${spec.count}",
+            fontSize = 15.sp,
+            color = apple.secondaryLabel,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = apple.tertiaryLabel,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun AlbumFolderRow(
+    album: AlbumBucket,
+    hasRaw: Boolean,
+    onClick: () -> Unit,
+) {
+    val apple = AppleTheme.colors
+    val thumbShape = RoundedCornerShape(10.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        AsyncImage(
+            model = album.cover.uri,
+            contentDescription = album.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(thumbShape)
+                .background(apple.tertiaryGrouped)
+                .border(0.5.dp, apple.separator.copy(alpha = 0.22f), thumbShape),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = album.name,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = apple.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hasRaw) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = "含 RAW 原片",
+                    fontSize = 12.sp,
+                    color = apple.secondaryLabel,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "${album.count}",
+            fontSize = 15.sp,
+            color = apple.secondaryLabel,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = apple.tertiaryLabel,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }

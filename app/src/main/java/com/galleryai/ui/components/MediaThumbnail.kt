@@ -142,6 +142,8 @@ fun MediaThumbnail(
      * 白底里淡出来**。淡入慢会让块在屏幕边缘"从无到有",读起来像占位加载。
      */
     enterSubtle: Boolean = false,
+    cellPadding: androidx.compose.ui.unit.Dp = 1.dp,
+    cornerRadius: androidx.compose.ui.unit.Dp = Radius.micro,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -215,7 +217,7 @@ fun MediaThumbnail(
         Box(
             modifier = modifier
                 .aspectRatio(ratio)
-                .padding(2.dp)
+                .then(if (cellPadding > 0.dp) Modifier.padding(cellPadding) else Modifier)
                 .background(THUMB_PLACEHOLDER_LIVE),
         ) {
             coil.compose.AsyncImage(
@@ -274,9 +276,8 @@ fun MediaThumbnail(
                 }
             }
             .aspectRatio(ratio)
-            .padding(2.dp)
-            // 4dp 微圆角(2026-11-08):画册感的关键在于"窄缝 + 小圆角"同时成立
-            .thumbRoundClip(Radius.micro)
+            .then(if (cellPadding > 0.dp) Modifier.padding(cellPadding) else Modifier)
+            .then(if (cornerRadius > 0.dp) Modifier.thumbRoundClip(cornerRadius) else Modifier)
             // 共享元素门控跟随 model:占位格(null)本就没有可飞的源,不挂;
             // 真图格恒挂——命中缓存的格子翻转相位时 model 不变 → 门控不变
             // → 不产生重组(比按相位门控少一半波次)

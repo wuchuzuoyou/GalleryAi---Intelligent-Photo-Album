@@ -25,8 +25,11 @@ val keystoreProps = Properties().apply {
  */
 val verifyX86 = project.hasProperty("abiX86")
 val anyCamDeviceTest = project.hasProperty("anycamDeviceTest")
+// 临时包：加 applicationIdSuffix 以便与正式包共存（-PtempPackage=true）
+val tempPackage = project.hasProperty("tempPackage")
+val noFilm = project.hasProperty("noFilm")
 val jcamRuntime = rootProject.file("local-jcam-runtime")
-val hasJcamRuntime = jcamRuntime.resolve("assets/jtl-runtime.zip").isFile
+val hasJcamRuntime = !noFilm && jcamRuntime.resolve("assets/jtl-runtime.zip").isFile
 
 android {
     namespace = "com.galleryai"
@@ -36,8 +39,11 @@ android {
         applicationId = "com.galleryai"
         minSdk = 34
         targetSdk = 35
-        versionCode = 260
-        versionName = "5.2.2"
+        versionCode = 302
+        versionName = "6.0"
+        buildConfigField("boolean", "ENABLE_FILM", (!noFilm).toString())
+        manifestPlaceholders["appLabel"] = project.findProperty("appLabel")?.toString()
+            ?: if (tempPackage) "GalleryAI Apple" else "@string/app_name"
         if (anyCamDeviceTest) {
             testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         }
@@ -81,6 +87,13 @@ android {
             }
         }
         release {
+            if (tempPackage) {
+                // 临时包：独立 applicationId + 版本名后缀，可与正式包同时安装、各自独立 prefs/数据库
+                applicationIdSuffix = ".temp"
+                versionNameSuffix = if (noFilm) "-temp-nofilm" else "-temp"
+            } else if (noFilm) {
+                versionNameSuffix = "-nofilm"
+            }
             // 混淆关闭(2026-09-20):①本机 LSPosed 模块(PhoenixRenderEngine)按类名
             // hook 本应用,R8 改名后钩子静默失效(构图入口被注入面板遮挡且钩子断);
             // ②省去每版 R8 校验成本。个人分发,体积不敏感;release 的流畅度收益
@@ -115,6 +128,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     if (anyCamDeviceTest) {

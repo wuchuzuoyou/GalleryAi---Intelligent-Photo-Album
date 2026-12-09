@@ -149,4 +149,21 @@ class DiversitySlotSelectorTest {
         assertNotNull(refine)
         assertEquals(0f, refine!!.rotationDegrees, 0.01f)
     }
+
+    @Test
+    fun rejectsCandidateWhoseDisplayOverallDropsBelowOriginal() {
+        val pool = listOf(
+            cand(0.05f, 0.05f, 0.90f, 0.90f, "4:3", 4f / 3f, score = 0.78f, overall = 49),
+            cand(0.10f, 0.10f, 0.85f, 0.85f, "3:4", 3f / 4f, score = 0.76f, overall = 46),
+        )
+        val out = DiversitySlotSelector.selectAndEvaluate(
+            candidates = pool,
+            originalScore = 0.70f,
+            originalOverallScore = 53,
+            originalAspect = 4f / 3f,
+            tiltDegrees = 0.1f,
+        )
+        assertTrue(out.result.shouldKeepOriginal)
+        assertTrue(out.result.proposals.isEmpty())
+    }
 }

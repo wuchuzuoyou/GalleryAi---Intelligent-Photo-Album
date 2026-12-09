@@ -1,6 +1,7 @@
 package com.galleryai.film
 
 import android.graphics.Bitmap
+import com.galleryai.data.DngMetadata
 import com.galleryai.dcp.DcpProfile
 import com.galleryai.hncs.HncsRaw
 
@@ -65,9 +66,10 @@ object FilmPipeline {
 
         val camMul = floatArrayOf(meta[0], meta[1], meta[2], meta[3])
         val baselineExposure = meta[HncsRaw.BASELINE_EXPOSURE_INDEX]
+        val activeProfile = DngMetadata.read(req.rawPath)?.applyTo(req.profile) ?: req.profile
         val totalGain = meta[HncsRaw.LINEAR_HEADROOM_INDEX] *
-            FilmMath.pow(2f, req.ev + baselineExposure + req.profile.baselineExposureOffset)
-        val calib = DcpCalibration.build(req.profile, camMul, totalGain, req.fmPolicy)
+            FilmMath.pow(2f, req.ev + baselineExposure + activeProfile.baselineExposureOffset)
+        val calib = DcpCalibration.build(activeProfile, camMul, totalGain, req.fmPolicy)
 
         val engine = FilmEngine(
             look = req.look,

@@ -46,6 +46,7 @@ class ContactSheetJudge @Inject constructor(
         localResult: CompositionResult,
         localSuggestions: List<CropSuggestion>,
         budgetMs: Long = VisionConfig.timeoutMs(context).toLong().coerceAtLeast(15_000L),
+        onJudgmentJson: ((String) -> Unit)? = null,
     ): Pair<CompositionResult, List<CropSuggestion>> {
         if (localResult.proposals.isEmpty() || localSuggestions.isEmpty()) {
             return localResult to localSuggestions
@@ -73,6 +74,7 @@ class ContactSheetJudge @Inject constructor(
                     android.util.Log.w("ContactSheetJudge", "parse failed raw=${json.take(160)}")
                     return localResult.copy(fallbackReason = "云端对比返回格式异常，已保留本地排序") to localSuggestions
                 }
+            onJudgmentJson?.invoke(json)
             android.util.Log.i(
                 "ContactSheetJudge",
                 "judge ok: keepOrig=${judgment.keepOriginal} best=${judgment.bestId} runner=${judgment.runnerUpId}"
@@ -161,6 +163,15 @@ class ContactSheetJudge @Inject constructor(
             )
         }.getOrNull()
 
+        internal fun applyCachedJudgment(
+            localResult: CompositionResult,
+            localSuggestions: List<CropSuggestion>,
+            rawJson: String,
+        ): Pair<CompositionResult, List<CropSuggestion>>? {
+            val judgment = parseJudgmentJson(rawJson) ?: return null
+            return applyJudgment(localResult, localSuggestions, judgment)
+        }
+
         internal fun applyJudgment(
             localResult: CompositionResult,
             localSuggestions: List<CropSuggestion>,
@@ -169,7 +180,8 @@ class ContactSheetJudge @Inject constructor(
             val paired = localResult.proposals.zip(localSuggestions).toMutableList()
             if (paired.isEmpty()) {
                 return localResult.copy(
-                    shouldKeepOriginal = judgment.keepOriginal || localResult.shouldKeepOriginal,
+                    shouldKeepOriginal = (judgment.keepOriginal || localResult.shouldKeepOriginal) &&
+                        localResult.straightenOnlyDegrees == null,
                     cloudEnhanced = true,
                     cloudSummary = judgment.summary.ifBlank { null },
                     eliminatedReasons = judgment.eliminated,
@@ -212,8 +224,8 @@ class ContactSheetJudge @Inject constructor(
             }
 
             val updatedResult = localResult.copy(
-                shouldKeepOriginal = judgment.keepOriginal,
-                straightenOnlyDegrees = if (judgment.keepOriginal) null else localResult.straightenOnlyDegrees,
+                shouldKeepOriginal = judgment.keepOriginal && localResult.straightenOnlyDegrees == null,
+                straightenOnlyDegrees = localResult.straightenOnlyDegrees,
                 proposals = ordered.map { it.first },
                 cloudEnhanced = true,
                 cloudSummary = judgment.summary.ifBlank { null },

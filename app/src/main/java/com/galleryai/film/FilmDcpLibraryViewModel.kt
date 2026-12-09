@@ -55,6 +55,10 @@ internal class FilmDcpLibraryViewModel @Inject constructor(
             val failures = mutableListOf<String>()
             for (uri in uris.distinct()) {
                 val name = FilmDcpStore.displayName(context, uri)
+                if (name.contains('.') && !name.endsWith(".dcp", ignoreCase = true)) {
+                    failures += "$name · 不是 .dcp 文件"
+                    continue
+                }
                 try {
                     when (FilmDcpStore.import(context, uri, name)) {
                         FilmDcpStore.ImportResult.ADDED -> added++

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,8 +62,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import java.text.DecimalFormat
 import kotlin.math.roundToInt
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.galleryai.ui.components.AppleSwitchRow
+import com.galleryai.ui.theme.AppleTheme
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -83,7 +84,9 @@ fun FilmScreen(
     val leicaLimit = if (body == FilmEngines.Body.M10R) 1f else 2f
     val export by FilmExportController.state.collectAsState()
     val accent = MaterialTheme.colorScheme.primary
+    val isFotu = body == FilmEngines.Body.FOTUFILM
     var panel by rememberSaveable { mutableStateOf(FilmPanel.TONE) }
+    var fotuTab by rememberSaveable { mutableStateOf(FotuTab.BASIC) }
     val sourceUri = vm.sourceUri
     var baseline by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
     var comparing by remember(sourceUri) { mutableStateOf(false) }
@@ -112,6 +115,7 @@ fun FilmScreen(
             FilmDcpLibraryScreen(
                 onBack = { showDcpLibrary = false },
                 photoCamera = state.source?.cameraName.orEmpty(),
+                currentDcpId = state.dcpItemId,
             )
         }
     }
@@ -135,6 +139,37 @@ fun FilmScreen(
         onClose = onClose,
         onChooseEngine = { showCameraStyles = true },
         hint = state.look.hint.ifBlank { state.engine.tagline },
+        tabs = if (isFotu) fotuEditorTabs(state.params) else null,
+        selectedTabId = if (isFotu) fotuTab.id else null,
+        onSelectTabId = if (isFotu) {
+            { id -> fotuTab = FotuTab.entries.firstOrNull { it.id == id } ?: FotuTab.BASIC }
+        } else null,
+        headerActions = run {
+            val dirty = if (isFotu) {
+                state.params.fotu != FotuOptions(film = state.look.asset) || state.params.ev != 0f
+            } else {
+                state.params.ev != 0f || state.params.highlight != 0f || state.params.shadow != 0f ||
+                    state.params.contrast != 0 || state.params.saturation != 0 || state.params.color != 0 ||
+                    state.params.monochrome || state.params.dr != 100 ||
+                    state.params.colorChrome != 0 || state.params.colorChromeBlue != 0
+            }
+            if (dirty) {
+                {
+                    TextButton(onClick = {
+                        vm.updateParams(
+                            FilmEngineParams(
+                                engineId = state.engine.id,
+                                lookId = state.look.asset,
+                                fast = state.params.fast,
+                                mark = state.params.mark,
+                                wb = if (state.engine.body == FilmEngines.Body.M9) "auto" else "camera",
+                                fotu = FotuOptions(film = state.look.asset),
+                            ),
+                        )
+                    }) { Text("还原") }
+                }
+            } else null
+        },
         styleEntry = {
             if (state.engine.looks.size > 6) StyleEntryButton { showStyleGrid = true }
         },
@@ -145,6 +180,8 @@ fun FilmScreen(
                 comparing = comparing,
                 onCompareChange = { comparing = it },
                 accent = accent,
+                onRetry = vm::retry,
+                onOpenDcp = { showDcpLibrary = true },
                 modifier = modifier,
             )
         },
@@ -164,7 +201,14 @@ fun FilmScreen(
             )
         },
     ) {
-        when (panel) {
+        if (isFotu) {
+            FotuFilmPanelContent(
+                tab = fotuTab,
+                state = state,
+                vm = vm,
+                onOpenDcpLibrary = { showDcpLibrary = true },
+            )
+        } else when (panel) {
             FilmPanel.TONE -> {
                 FilmSlider(
                     title = "曝光",
@@ -193,6 +237,7 @@ fun FilmScreen(
                         options = listOf("DR100", "DR200"),
                         selectedIndex = if (state.params.dr == 200) 1 else 0,
                         onSelect = { vm.updateParams(state.params.copy(dr = if (it == 1) 200 else 100)) },
+                        summary = "DR100=标准动态范围；DR200=扩展高光宽容度，保留更多高光细节",
                     )
                 } else if (leicaControls) {
                     FilmSlider(
@@ -213,16 +258,18 @@ fun FilmScreen(
                         onValueChange = { vm.updateParams(state.params.copy(color = it.roundToInt())) },
                     )
                     SegmentedRow(
-                        label = "Color Chrome",
+                        label = "Color Chrome (色彩效果)",
                         options = listOf("关", "弱", "强"),
                         selectedIndex = state.params.colorChrome,
                         onSelect = { vm.updateParams(state.params.copy(colorChrome = it)) },
+                        summary = "加深高饱和色彩（红/绿/黄等）的影调层次与质感",
                     )
                     SegmentedRow(
-                        label = "FX Blue",
+                        label = "FX Blue (彩色蓝)",
                         options = listOf("关", "弱", "强"),
                         selectedIndex = state.params.colorChromeBlue,
                         onSelect = { vm.updateParams(state.params.copy(colorChromeBlue = it)) },
+                        summary = "增强天空、水面等蓝色的色彩深度与高光层次",
                     )
                 } else {
                     if (leicaControls && !state.params.monochrome) {
@@ -233,29 +280,51 @@ fun FilmScreen(
                             onValueChange = { vm.updateParams(state.params.copy(saturation = it.roundToInt())) },
                         )
                     }
-                    SwitchPreference(
-                        title = "黑白", checked = state.params.monochrome,
-                        onCheckedChange = { vm.updateParams(state.params.copy(monochrome = it)) },
-                    )
+                    if (body == FilmEngines.Body.M10R || body == FilmEngines.Body.M9 || body == FilmEngines.Body.TYP240) {
+                        AppleSwitchRow(
+                            title = "黑白", checked = state.params.monochrome,
+                            onCheckedChange = { vm.updateParams(state.params.copy(monochrome = it)) },
+                        )
+                    } else if (!leicaControls) {
+                        Text(
+                            "该机型的色彩风格由预设科学曲线决定，无需手动调整对比度或饱和度。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                 }
             }
             FilmPanel.CAMERA -> {
-                if (!fuji && body != FilmEngines.Body.ARRI) LeicaWhiteBalancePanel(body, state.params.wb) {
-                    vm.updateParams(state.params.copy(wb = it))
+                if (!fuji && body != FilmEngines.Body.ARRI && body != FilmEngines.Body.OPPO) {
+                    LeicaWhiteBalancePanel(body, state.params.wb) {
+                        vm.updateParams(state.params.copy(wb = it))
+                    }
                 }
                 DcpRow(
                     label = "配置文件",
                     value = state.dcpLabel.ifBlank { "—" },
+                    value2 = state.dcpFileName,
                     badge = if (state.dcpImported) "已导入" else "内置",
+                    chevron = true,
+                    onClick = { showDcpLibrary = true },
                 )
+                if (!state.dcpImported && state.dcpLibraryCount > 0) {
+                    Text(
+                        "配置库有 ${state.dcpLibraryCount} 份未匹配到这台机；点「配置文件」可改绑定机型。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    )
+                }
                 DcpRow(
                     label = "对应镜头",
                     value = state.source?.lensTitle ?: "—",
                     value2 = state.source?.focal35?.let { "${it.roundToInt()} mm" }.orEmpty(),
                 )
-                SwitchPreference(
+                AppleSwitchRow(
                     title = "镜头暗角校正",
-                    summary = "关闭时与电脑端一致",
+                    subtitle = "关闭时与电脑端一致",
                     checked = state.lensCorrection,
                     onCheckedChange = { vm.setLensCorrection(it) },
                 )
@@ -269,10 +338,10 @@ fun FilmScreen(
             FilmPanel.OUTPUT -> {
                 SegmentedRow(
                     label = "预览清晰度",
-                    options = listOf("标清", "高清"),
+                    options = listOf("极速 512", "双阶 1440"),
                     selectedIndex = if (state.hiRes) 1 else 0,
                     onSelect = { vm.setHiRes(it == 1) },
-                    summary = "记住上次选择",
+                    summary = "拖动时 512 极速响应，停手自动精修至 1440 高清（支持双指放大查细节）",
                 )
                 FilmSlider(
                     title = "色度降噪",
@@ -285,17 +354,39 @@ fun FilmScreen(
                         2 -> "2 · 5×5"
                         else -> "3 · 7×7"
                     },
-                    resetValue = 1f,
+                    resetValue = FilmChromaDenoise.DEFAULT_LEVEL.toFloat(),
                     onValueChange = { vm.setChromaDenoise(it.roundToInt()) },
                 )
-                if (fuji) SwitchPreference(
+                if (state.chromaDenoise > 0) SegmentedRow(
+                    label = "降噪核形",
+                    options = listOf("矩形窗", "高斯"),
+                    selectedIndex = if (state.chromaKernel == FilmChromaDenoise.KERNEL_BOX) 0 else 1,
+                    onSelect = {
+                        vm.setChromaKernel(
+                            if (it == 0) FilmChromaDenoise.KERNEL_BOX else FilmChromaDenoise.KERNEL_GAUSSIAN,
+                        )
+                    },
+                    summary = "高斯=二项式级联，噪声与彩边平衡更好；矩形窗=方框平均，压噪更狠",
+                )
+                if (state.engine.body == FilmEngines.Body.OPPO) SegmentedRow(
+                    label = "引导滤波核",
+                    options = listOf("矩形窗", "高斯"),
+                    selectedIndex = if (state.oppoKernel == OppoKernel.KERNEL_GAUSSIAN) 1 else 0,
+                    onSelect = {
+                        vm.setOppoKernel(
+                            if (it == 1) OppoKernel.KERNEL_GAUSSIAN else OppoKernel.KERNEL_BOX,
+                        )
+                    },
+                    summary = "高斯=二项式级联，过渡更柔；矩形窗与电脑端一致",
+                )
+                if (fuji) AppleSwitchRow(
                     title = "快速显影",
                     checked = state.params.fast,
                     onCheckedChange = { vm.setFast(it) },
                 )
-                SwitchPreference(
+                AppleSwitchRow(
                     title = "写入显影参数",
-                    summary = "保存在照片元数据中",
+                    subtitle = "保存在照片元数据中",
                     checked = state.params.mark,
                     onCheckedChange = { vm.updateParams(state.params.copy(mark = it)) },
                 )
@@ -370,39 +461,45 @@ private fun FilmLookStrip(
 @Composable
 private fun LeicaWhiteBalancePanel(body: FilmEngines.Body, spec: String, onChange: (String) -> Unit) {
     val isM9 = body == FilmEngines.Body.M9
+    val isLeicaAwb = isM9 || body == FilmEngines.Body.TYP240 || body == FilmEngines.Body.M10R
     val kelvin = spec.substringBefore(',').removeSuffix("K").toFloatOrNull()
     val duvMilli = ((spec.substringAfter(',', "0").toFloatOrNull() ?: 0f) * 1000f).roundToInt()
     val manual = kelvin != null
-    if (isM9) {
-        val modes = listOf(
-            "auto" to "M9 自动", "camera" to "原片", "5500K" to "色温", "daylight" to "日光", "cloudy" to "阴天",
-            "shade" to "阴影", "tungsten" to "钨丝灯", "fluorescent" to "荧光灯", "flash" to "闪光灯",
-        )
-        Text("白平衡", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    if (isLeicaAwb) {
+        val autoLabel = when (body) {
+            FilmEngines.Body.M9 -> "M9 自动"
+            FilmEngines.Body.TYP240 -> "Typ 240 自动"
+            FilmEngines.Body.M10R -> "M10-R 自动"
+        }
+        val modes = if (isM9) {
+            listOf(
+                "auto" to autoLabel, "camera" to "原片", "5500K" to "色温", "daylight" to "日光", "cloudy" to "阴天",
+                "shade" to "阴影", "tungsten" to "钨丝灯", "fluorescent" to "荧光灯", "flash" to "闪光灯",
+            )
+        } else {
+            listOf(
+                "auto" to autoLabel, "camera" to "原片", "5500K" to "色温", "daylight" to "日光", "cloudy" to "阴天",
+                "shade" to "阴影", "tungsten" to "钨丝灯", "fluoro_warm" to "暖荧光", "fluoro_cool" to "冷荧光",
+                "flash" to "闪光灯",
+            )
+        }
+        Text("白平衡", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = AppleTheme.colors.label)
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(modes, key = { it.first }) { (id, label) ->
-                FilterChip(
+                AppleStudioPillChip(
+                    label = label,
                     selected = if (id == "5500K") manual else id == spec,
                     onClick = { if (id != "5500K" || !manual) onChange(id) },
-                    label = { Text(label) },
                 )
             }
         }
-    } else if (body == FilmEngines.Body.TYP240) {
-        SegmentedRow("白平衡", listOf("原片", "Typ 240 自动", "手动"), if (manual) 2 else if (spec == "auto") 1 else 0, onSelect = {
-            when (it) {
-                0 -> onChange("camera")
-                1 -> onChange("auto")
-                2 -> if (!manual) onChange("5500K")
-            }
-        })
     } else {
         SegmentedRow("白平衡", listOf("原片", "手动"), if (manual) 1 else 0, onSelect = {
             if (it == 0) onChange("camera") else if (!manual) onChange("5500K")
         })
     }
     if (kelvin != null) {
-        val range = if (isM9) 2000f..13100f else 1667f..25000f
+        val range = if (isLeicaAwb) 2000f..13100f else 1667f..25000f
         FilmSlider(
             title = "色温", value = kelvin.coerceIn(range), valueRange = range, valueText = "${kelvin.roundToInt()} K",
             onValueChange = {
@@ -427,6 +524,8 @@ private fun PreviewArea(
     comparing: Boolean,
     onCompareChange: (Boolean) -> Unit,
     accent: Color,
+    onRetry: () -> Unit,
+    onOpenDcp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
@@ -444,7 +543,21 @@ private fun PreviewArea(
             modifier = Modifier.weight(1f),
         )
 
+        if (state.phase == FilmViewModel.Phase.FAILED) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onRetry) { Text("重试") }
+                TextButton(onClick = onOpenDcp) { Text("打开配置库") }
+            }
+        }
+
         val src = state.source
+        val previewRes = state.preview?.let { "${it.width}×${it.height}" }
         FilmPreviewDetails(
             label = buildString {
                 append(src?.bodyLabel ?: if (src == null) "识别中…" else "未识别机型")
@@ -454,18 +567,24 @@ private fun PreviewArea(
                     if (!it.sourceBody && !state.dcpImported) append(" · 借用 14U 校准")
                 }
             },
-            description = src?.let { "${it.width}×${it.height} · ${it.cct.roundToInt()}K · ${it.dcpName}" },
-            status = if (state.phase == FilmViewModel.Phase.RENDERING) {
-                "显影 ${(state.progress * 100).roundToInt()}%"
-            } else "",
+            description = src?.let { "${previewRes ?: "${it.width}×${it.height}"} · ${it.cct.roundToInt()}K · ${it.dcpName}" },
+            status = when {
+                state.phase == FilmViewModel.Phase.RENDERING -> "显影 ${(state.progress * 100).roundToInt()}%"
+                state.refining -> "高清精修 ${(state.progress * 100).roundToInt()}%"
+                state.phase == FilmViewModel.Phase.READY && state.renderMs > 0 ->
+                    "${if (state.isDraft) "草稿" else "高清"} ${state.renderMs}ms"
+                else -> ""
+            },
         )
-        if (state.phase == FilmViewModel.Phase.RENDERING) {
+        if (state.phase == FilmViewModel.Phase.RENDERING || state.refining) {
             LinearProgressIndicator(
                 progress = { state.progress.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(1.5.dp),
                 color = accent,
                 trackColor = accent.copy(alpha = 0.15f),
             )
+        } else {
+            Spacer(Modifier.fillMaxWidth().height(1.5.dp))
         }
     }
 }
@@ -501,7 +620,7 @@ internal fun BackgroundFilmSaveFooter(
 
 /** 校准卡片里的一行：左标签、右值（可带小徽标/箭头），可点击。 */
 @Composable
-private fun DcpRow(
+internal fun DcpRow(
     label: String,
     value: String,
     value2: String = "",
@@ -516,7 +635,7 @@ private fun DcpRow(
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp)
+        Text(label, color = AppleTheme.colors.label, fontSize = 14.sp)
         Spacer(Modifier.weight(1f))
         if (value.isNotBlank()) {
             Text(
@@ -574,11 +693,11 @@ private fun ensureBatteryExempt(context: android.content.Context) {
     runCatching {
         val pm = context.getSystemService(PowerManager::class.java)
         if (pm?.isIgnoringBatteryOptimizations(context.packageName) == true) return
-        context.startActivity(
-            Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:${context.packageName}"),
-            ),
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}"),
         )
+        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }.onFailure { android.util.Log.w("Film", "battery exempt prompt failed", it) }
 }

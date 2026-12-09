@@ -4,50 +4,97 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.galleryai.data.MediaStoreScanner.MediaItem
+import com.galleryai.ui.theme.AppleTheme
+import com.kyant.shapes.Capsule
 
-/** 多选模式顶栏:已选数量 + 全选 + 取消 */
+/** 多选模式顶栏(Apple Photos 风格): 磨砂顶栏 + 已选计数 + 全选胶囊 + 完成/取消 */
 @Composable
 fun SelectionTopBar(count: Int, onCancel: () -> Unit, onSelectAll: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+    val apple = AppleTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(apple.glassTint.copy(alpha = 0.94f)),
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .height(54.dp)
+                .padding(horizontal = 12.dp),
         ) {
-            IconButton(onClick = onCancel) {
-                Icon(Icons.Filled.Close, contentDescription = "取消选择")
+            AppleGlassCircleButton(onClick = onCancel, visualSize = 36.dp) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "取消选择",
+                    tint = apple.label,
+                    modifier = Modifier.size(18.dp),
+                )
             }
             Text(
-                "已选 $count 项",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f),
+                text = "已选 $count 项",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = apple.label,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp),
             )
-            TextButton(onClick = onSelectAll) { Text("全选") }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(Capsule())
+                    .background(apple.blue.copy(alpha = 0.14f))
+                    .border(0.5.dp, apple.blue.copy(alpha = 0.28f), Capsule())
+                    .clickable(onClick = onSelectAll)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = "全选",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = apple.blue,
+                )
+            }
         }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = apple.separator.copy(alpha = 0.25f),
+        )
     }
 }
 

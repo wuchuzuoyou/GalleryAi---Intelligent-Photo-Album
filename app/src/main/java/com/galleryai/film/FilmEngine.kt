@@ -41,6 +41,8 @@ class FilmEngine(
     hsmRounds: Int = HueSatMap.DEFAULT_ROUNDS,
     /** 关闭仅用于复现原始参考实现的高光截断。 */
     private val preserveHighlightHeadroom: Boolean = true,
+    /** 目标 HueSatMap 的预计算逆映射表（AnyCam `inverse="table"`）；null 时退回逐像素迭代。 */
+    private val inverseTable: HueSatInverse.Table? = null,
 ) {
 
     /** 与 `render_image_gpu` 的参数一一对应（默认值即"直出"）。 */
@@ -92,6 +94,7 @@ class FilmEngine(
     private val enc3 = FloatArray(3)
     private val ycc3 = FloatArray(3)
     private val code3 = FloatArray(3)
+    private val hsv3 = FloatArray(3)
     private val out3 = FloatArray(3)
 
     /**
@@ -109,7 +112,14 @@ class FilmEngine(
             // 2. 正向穿源相机 HueSatMap → 公共参考（双 DCP 第一步）
             if (srcTable != null) hsm.applyInPlace(p3, srcTable, srcHueSatDims, srcHueSatSrgb)
             // 3. 逆向穿 X100VI HueSatMap → 目标传感器视角（双 DCP 第二步）
-            if (dstHueSat != null) hsm.invertInPlace(p3, dstHueSat, dstDims)
+            if (dstHueSat != null) {
+                val inv = inverseTable
+                if (inv != null) {
+                    HueSatInverse.applyInPlace(p3, inv, hsv3, out3) { hsm.invertInPlace(it, dstHueSat, dstDims) }
+                } else {
+                    hsm.invertInPlace(p3, dstHueSat, dstDims)
+                }
+            }
 
             // 4. 前置：ProPhoto → sRGB 线性 → FRONT_M → 工作空间
             FilmMath.mul(FilmMath.PROPHOTO_TO_SRGB, p3[0], p3[1], p3[2], lin3)

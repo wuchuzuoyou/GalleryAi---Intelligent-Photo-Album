@@ -31,14 +31,6 @@ data class LutProfile(
     val sourceSha1: String,
     /** 母 .cube 在 LUT 库中的相对路径（溯源用，不进 APK 逻辑）。 */
     val source: String,
-    /**
-     * HNCS 变体标记（2026-09-28）：非 null 时该影调不走 [Lut3D] 拼图采样，
-     * 而走 assets/hncs_pipeline/{hncsLook}.json 的 1D LUT + CLAHE 管线
-     * （HncsPipeline.apply）。实测依据：HNCS look 含 CLAHE（内容自适应），
-     * 33³ 拼图在真实照片上 ΔE00 p95 ≈ 12–19 不可接受——拼图仅作资产在场。
-     * 内置 HNCS 影调专用，用户导入恒为 null。
-     */
-    val hncsLook: String? = null,
 
     // ---- 实测画像（非线性 sRGB 域、探针口径）----
     /** 彩色探针上的暖偏变化，正 = 更暖。 */
@@ -107,7 +99,7 @@ object LutProfileJson {
         "liftShadow", "rollHighlight", "skinDe", "skinSafe",
         "monoIndex", "monoSafe", "hueAffinity", "hueAffinityGain",
         "aggressiveness", "maxStrength",
-        "defaultStrength", "version", "sourcePath", "weightMultiplier", "hncsLook",
+        "defaultStrength", "version", "sourcePath", "weightMultiplier",
     )
 
     fun toJson(p: LutProfile): String {
@@ -139,7 +131,6 @@ object LutProfileJson {
         o.put("version", p.version)
         o.put("sourcePath", p.sourcePath ?: "")
         o.put("weightMultiplier", p.weightMultiplier.toDouble())
-        o.put("hncsLook", p.hncsLook ?: "")
         return o.toString()
     }
 
@@ -173,7 +164,6 @@ object LutProfileJson {
             version = o.getInt("version"),
             sourcePath = o.optString("sourcePath").ifEmpty { null },
             weightMultiplier = o.optDouble("weightMultiplier", 1.0).toFloat(),
-            hncsLook = o.optString("hncsLook").ifEmpty { null },
         )
     } catch (t: Throwable) {
         android.util.Log.w("LutProfileJson", "parse failed: ${t.message}")

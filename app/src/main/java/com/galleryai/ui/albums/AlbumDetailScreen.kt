@@ -7,6 +7,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,11 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -34,14 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.galleryai.ui.animation.SharedKeys
-import com.galleryai.ui.animation.gallerySharedElement
+import com.galleryai.ui.components.AppleDetailTopBar
 import com.galleryai.ui.components.MediaThumbnail
 import com.galleryai.ui.components.SelectionActionsRow
 import com.galleryai.ui.components.SelectionTopBar
+import com.galleryai.ui.theme.AppleTheme
 import com.galleryai.ui.theme.PageInsets
 import com.galleryai.ui.components.shareUris
 import com.galleryai.viewmodel.LibraryViewModel
-import top.yukonga.miuix.kmp.basic.TopAppBar
 
 /**
  * 相册详情:该文件夹下所有照片/视频的 3 列网格。
@@ -86,14 +82,7 @@ fun AlbumDetailScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            // OPPO seamless 页面转场(报告 1.3):相册卡矩形 → 全屏页面的无缝放大,
-            // 与 CollectionsScreen 的 AlbumCard 共用 key,飞行 380ms/返回 320ms
-            // (随设置页速度倍率缩放)
-            .gallerySharedElement(
-                SharedKeys.albumCard(bucketId),
-                durations = (380 * animSpeed).toInt() to (320 * animSpeed).toInt(),
-            )
+            .background(AppleTheme.colors.background)
     ) {
         if (viewModel.selectionMode) {
             SelectionTopBar(
@@ -102,14 +91,9 @@ fun AlbumDetailScreen(
                 onSelectAll = { viewModel.selectAll(items) },
             )
         } else {
-            // miuix TopAppBar 自带状态栏 insets,不再叠加
-            TopAppBar(
-                title = "$albumName(${items.size})",
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppleDetailTopBar(
+                title = "$albumName · ${items.size}",
+                onBack = onBack,
             )
         }
 
@@ -124,10 +108,11 @@ fun AlbumDetailScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
-                    // 视觉基线:与主页/收藏页同一版心(原 2dp 贴边)
+                    horizontalArrangement = Arrangement.spacedBy(PageInsets.GridGap),
+                    verticalArrangement = Arrangement.spacedBy(PageInsets.GridGap),
                     contentPadding = PaddingValues(
-                        start = PageInsets.H,
-                        end = PageInsets.H,
+                        start = PageInsets.GridEdge,
+                        end = PageInsets.GridEdge,
                         top = PageInsets.GridVertical,
                         bottom = PageInsets.GridVertical,
                     ),
@@ -135,6 +120,8 @@ fun AlbumDetailScreen(
                     items(items, key = { it.uri.toString() }) { item ->
                         MediaThumbnail(
                             item = item,
+                            cellPadding = 0.dp,
+                            cornerRadius = 0.dp,
                             // 网格补位动画(OPPO 参数,设置页可关):删除后补位平滑
                             modifier = if (gridPlacement) Modifier.animateItem(
                                 fadeInSpec = null,

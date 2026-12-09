@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -32,8 +33,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,28 +45,36 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Camera
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,24 +85,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.galleryai.data.MediaType
+import com.galleryai.data.db.LabelCount
+import com.galleryai.ui.components.AppleIconBadge
+import com.galleryai.ui.components.AppleSegmentedControl
 import com.galleryai.ui.components.EmptyState
 import com.galleryai.ui.components.MediaThumbnail
-import com.galleryai.ui.theme.Ink
+import com.galleryai.ui.theme.AppleTheme
 import com.galleryai.ui.theme.MotionSpec
 import com.galleryai.ui.theme.PageInsets
 import com.galleryai.ui.theme.Radius
 import com.galleryai.viewmodel.SearchHit
 import com.galleryai.viewmodel.SearchSection
 import com.galleryai.viewmodel.SearchViewModel
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import java.time.LocalDate
 
 /** 无结果时的建议关键词。 */
-private val SEARCH_SUGGESTIONS = listOf("自拍", "风景", "美食", "猫", "日落", "截图", "视频")
+private val SEARCH_SUGGESTIONS = listOf("UltraRAW", "23mm", "美食", "日落", "截图", "近7天", "收藏")
 
 /**
- * 搜索页(多源搜索框架):
- * - 统一大标题 + 悬浮立体搜索胶囊(阴影 + 聚焦边光 + 弹性清空按钮);
- * - 空态引导采用分组浮雕卡片(最近搜索 / 试试搜索 / 智能标签 + 索引状态胶囊);
- * - 结果区带弹性筛选药丸与缩略图 OCR 命中条。
+ * 搜索页（Apple Spotlight 风格重构版）：
+ * - 统一大标题 + 高透 Spotlight 搜索胶囊 + 滚动结果毛玻璃顶部护栏；
+ * - 引导态分层：2×2 快捷类型探索（RAW/视频/今年/上个月）+ 最近搜索 + 动态灵感 + 智能标签 + 双轨索引覆盖卡；
+ * - 结果态复用全幅贴边极窄缝（1.5dp）照片墙，OCR 命中片段置顶展示，避免遮挡左下角 RAW/LEICA 角标。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -110,59 +129,152 @@ fun SearchScreen(
     val guideWords by viewModel.guideWords.collectAsState()
     val focusManager = LocalFocusManager.current
     val horizontalInset = PageInsets.H + PageInsets.Cell
+    val apple = AppleTheme.colors
+    val resultsBackdrop = rememberLayerBackdrop()
+    val gridState = rememberLazyGridState()
+    val resultsScrolled by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 6 }
+    }
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(apple.background)
             .statusBarsPadding(),
     ) {
-        // 顶部统一大标题(与照片/相册页同基线)
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = horizontalInset),
-        ) {
-            Text(
-                text = "搜索",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Ink.primary,
-                maxLines = 1,
+        // 顶部标题 + 搜索栏区（滚动结果时自动叠出毛玻璃分隔底）
+        val headerBgMod = if (query.isNotBlank() && resultsScrolled) {
+            Modifier.drawBackdrop(
+                backdrop = resultsBackdrop,
+                shape = { RectangleShape },
+                effects = { blur(18.dp.toPx()) },
+                highlight = null,
+                shadow = null,
+                innerShadow = null,
+                onDrawSurface = {
+                    drawRect(apple.background.copy(alpha = 0.86f))
+                },
             )
+        } else {
+            Modifier.background(apple.background)
         }
 
-        // 悬浮立体搜索胶囊
-        FloatingSearchPill(
-            query = query,
-            onQueryChange = viewModel::onQueryChange,
-            onSearchSubmit = { focusManager.clearFocus() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalInset)
-                .padding(top = 2.dp, bottom = 10.dp),
-        )
+        Column(modifier = Modifier.fillMaxWidth().then(headerBgMod)) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(horizontal = horizontalInset),
+            ) {
+                Text(
+                    text = "搜索",
+                    fontSize = 33.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    color = apple.label,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                if (viewModel.totalCount > 0) {
+                    val ready = viewModel.indexedCount >= viewModel.totalCount
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .padding(bottom = 8.dp)
+                            .background(
+                                color = if (ready) apple.green.copy(alpha = 0.12f) else apple.fill,
+                                shape = CircleShape,
+                            )
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(
+                                    color = if (ready) apple.green else apple.orange,
+                                    shape = CircleShape,
+                                ),
+                        )
+                        Text(
+                            text = "${viewModel.indexedCount}/${viewModel.totalCount} 已识图",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (ready) apple.green else apple.secondaryLabel,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
 
-        // 索引进度状态卡片
-        if (labeling.running || ocr.running) {
-            IndexingStatusBanner(
-                title = if (labeling.running) {
-                    "正在后台索引照片 ${labeling.done}/${labeling.total}"
-                } else {
-                    "正在索引照片文字 ${ocr.done}/${ocr.total}"
-                },
-                progress = if (labeling.running) {
-                    if (labeling.total > 0) labeling.done.toFloat() / labeling.total else 0f
-                } else {
-                    if (ocr.total > 0) ocr.done.toFloat() / ocr.total else 0f
-                },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalInset)
-                    .padding(bottom = 10.dp),
-            )
+                    .padding(top = 2.dp, bottom = 10.dp),
+            ) {
+                SpotlightSearchBar(
+                    query = query,
+                    onQueryChange = viewModel::onQueryChange,
+                    onSearchSubmit = { focusManager.clearFocus() },
+                    modifier = Modifier.weight(1f),
+                )
+                AnimatedVisibility(visible = query.isNotEmpty()) {
+                    Text(
+                        text = "取消",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = apple.blue,
+                        modifier = Modifier
+                            .padding(start = 10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                viewModel.onQueryChange("")
+                                focusManager.clearFocus()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            if (query.isNotBlank() && viewModel.suggestions.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = horizontalInset)
+                        .padding(bottom = 8.dp),
+                ) {
+                    viewModel.suggestions.forEach { sugg ->
+                        TactileTagChip(
+                            label = sugg,
+                            onClick = { viewModel.onSuggestionClick(sugg) },
+                        )
+                    }
+                }
+            }
+
+            if (labeling.running || ocr.running) {
+                IndexingStatusBanner(
+                    title = if (labeling.running) {
+                        "正在后台识别画面 ${labeling.done}/${labeling.total}"
+                    } else {
+                        "正在后台识别文字 ${ocr.done}/${ocr.total}"
+                    },
+                    progress = if (labeling.running) {
+                        if (labeling.total > 0) labeling.done.toFloat() / labeling.total else 0f
+                    } else {
+                        if (ocr.total > 0) ocr.done.toFloat() / ocr.total else 0f
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalInset)
+                        .padding(bottom = 10.dp),
+                )
+            }
         }
 
         val viewMode = when {
@@ -172,100 +284,109 @@ fun SearchScreen(
             else -> "results"
         }
 
-        AnimatedContent(
-            targetState = viewMode,
-            transitionSpec = {
-                fadeIn(MotionSpec.content()) togetherWith fadeOut(MotionSpec.quick())
-            },
-            label = "searchBody",
-            modifier = Modifier.weight(1f),
-        ) { mode ->
-            when (mode) {
-                "guide" -> GuideContent(
-                    recentSearches = recentSearches,
-                    guideWords = guideWords,
-                    topLabels = topLabels,
-                    indexedCount = viewModel.indexedCount,
-                    totalCount = viewModel.totalCount,
-                    ocrCount = viewModel.ocrCount,
-                    extraBottomPadding = extraBottomPadding,
-                    horizontalInset = horizontalInset,
-                    onQuery = viewModel::onQueryChange,
-                    onDeleteHistory = viewModel::deleteHistory,
-                    onClearHistory = viewModel::clearHistory,
-                    onLabelChip = { chip ->
-                        viewModel.onQueryChange(if (chip.labelZh.isNotBlank()) chip.labelZh else chip.label)
-                    },
-                )
-
-                "loading" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-
-                "empty" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(
-                        title = "没有匹配「$query」的照片",
-                        subtitle = "试试这些关键词，或搜索照片里的文字与时间(如「去年 3月」)",
-                        action = {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(top = 14.dp, start = 24.dp, end = 24.dp),
-                            ) {
-                                SEARCH_SUGGESTIONS.forEach { suggestion ->
-                                    TactileTagChip(
-                                        label = suggestion,
-                                        onClick = { viewModel.onQueryChange(suggestion) },
-                                    )
-                                }
-                            }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .layerBackdrop(resultsBackdrop),
+        ) {
+            AnimatedContent(
+                targetState = viewMode,
+                transitionSpec = {
+                    fadeIn(MotionSpec.content()) togetherWith fadeOut(MotionSpec.quick())
+                },
+                label = "searchBody",
+                modifier = Modifier.fillMaxSize(),
+            ) { mode ->
+                when (mode) {
+                    "guide" -> GuideContent(
+                        recentSearches = recentSearches,
+                        guideWords = guideWords,
+                        topLabels = topLabels,
+                        indexedCount = viewModel.indexedCount,
+                        totalCount = viewModel.totalCount,
+                        ocrCount = viewModel.ocrCount,
+                        exifCount = viewModel.exifCount,
+                        isIndexing = labeling.running || ocr.running,
+                        extraBottomPadding = extraBottomPadding,
+                        horizontalInset = horizontalInset,
+                        onQuery = viewModel::onQueryChange,
+                        onDeleteHistory = viewModel::deleteHistory,
+                        onClearHistory = viewModel::clearHistory,
+                        onLabelChip = { chip ->
+                            viewModel.onQueryChange(if (chip.labelZh.isNotBlank()) chip.labelZh else chip.label)
                         },
+                        onTriggerImmediateIndex = viewModel::triggerImmediateIndex,
                     )
-                }
 
-                else -> {
-                    val filter = viewModel.resultFilter
-                    val shown = remember(sections, filter) {
-                        sections.map { sec ->
-                            sec.copy(
-                                hits = if (filter == null) sec.hits
-                                else sec.hits.filter { it.item.mediaType == filter },
-                            )
-                        }.filter { it.hits.isNotEmpty() }
+                    "loading" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = apple.blue)
                     }
-                    val all = sections.sumOf { it.hits.size }
-                    val images = sections.sumOf { s -> s.hits.count { it.item.mediaType == MediaType.IMAGE } }
-                    val videos = sections.sumOf { s -> s.hits.count { it.item.mediaType == MediaType.VIDEO } }
 
-                    Column(Modifier.fillMaxSize()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = horizontalInset, vertical = 4.dp),
-                        ) {
-                            ResultFilterPill(
-                                label = "全部 $all",
-                                selected = filter == null,
-                                onClick = { viewModel.setFilter(null) },
+                    "empty" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val pendingHint = if (viewModel.indexedCount < viewModel.totalCount && viewModel.totalCount > 0) {
+                            "后台仍在补充 AI 识图（${viewModel.indexedCount}/${viewModel.totalCount}），也可试试下面关键词或时间词"
+                        } else {
+                            "试试下方推荐词，或搜索图片中的文字、相册名与时间（如「去年 3月」）"
+                        }
+                        EmptyState(
+                            title = "未找到匹配「$query」的结果",
+                            subtitle = pendingHint,
+                            action = {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(top = 14.dp, start = 24.dp, end = 24.dp),
+                                ) {
+                                    SEARCH_SUGGESTIONS.forEach { suggestion ->
+                                        TactileTagChip(
+                                            label = suggestion,
+                                            onClick = { viewModel.onQueryChange(suggestion) },
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    else -> {
+                        val filter = viewModel.resultFilter
+                        val shown = remember(sections, filter) {
+                            sections.map { sec ->
+                                sec.copy(
+                                    hits = if (filter == null) sec.hits
+                                    else sec.hits.filter { it.item.mediaType == filter },
+                                )
+                            }.filter { it.hits.isNotEmpty() }
+                        }
+                        val all = sections.sumOf { it.hits.size }
+                        val images = sections.sumOf { s -> s.hits.count { it.item.mediaType == MediaType.IMAGE } }
+                        val videos = sections.sumOf { s -> s.hits.count { it.item.mediaType == MediaType.VIDEO } }
+
+                        Column(Modifier.fillMaxSize()) {
+                            val filterItems = remember(all, images, videos) {
+                                listOf(
+                                    null to "全部 $all",
+                                    MediaType.IMAGE to "照片 $images",
+                                    MediaType.VIDEO to "视频 $videos",
+                                )
+                            }
+                            AppleSegmentedControl(
+                                items = filterItems,
+                                selected = filter,
+                                onSelect = { viewModel.setFilter(it) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = horizontalInset, vertical = 6.dp),
                             )
-                            ResultFilterPill(
-                                label = "照片 $images",
-                                selected = filter == MediaType.IMAGE,
-                                onClick = { viewModel.setFilter(MediaType.IMAGE) },
-                            )
-                            ResultFilterPill(
-                                label = "视频 $videos",
-                                selected = filter == MediaType.VIDEO,
-                                onClick = { viewModel.setFilter(MediaType.VIDEO) },
+                            SectionedGrid(
+                                gridState = gridState,
+                                sections = shown,
+                                horizontalInset = horizontalInset,
+                                extraBottomPadding = extraBottomPadding,
+                                onOpenViewer = onOpenViewer,
                             )
                         }
-                        SectionedGrid(
-                            sections = shown,
-                            extraBottomPadding = extraBottomPadding,
-                            onOpenViewer = onOpenViewer,
-                        )
                     }
                 }
             }
@@ -274,54 +395,59 @@ fun SearchScreen(
 }
 
 @Composable
-private fun FloatingSearchPill(
+private fun SpotlightSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val apple = AppleTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val scheme = MaterialTheme.colorScheme
     val borderColor by animateColorAsState(
-        targetValue = if (focused) scheme.primary.copy(alpha = 0.55f) else scheme.onSurface.copy(alpha = 0.08f),
+        targetValue = if (focused) apple.blue.copy(alpha = 0.65f) else apple.separator.copy(alpha = 0.16f),
         animationSpec = MotionSpec.quick(),
         label = "searchPillBorder",
     )
-    val pillShape = RoundedCornerShape(50)
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) apple.secondaryGrouped else apple.fill,
+        animationSpec = MotionSpec.quick(),
+        label = "searchPillBg",
+    )
+    val pillShape = RoundedCornerShape(15.dp)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(50.dp)
-            .dropShadow(
-                shape = pillShape,
-                shadow = Shadow(
-                    radius = if (focused) 14.dp else 10.dp,
-                    color = Color.Black,
-                    alpha = if (focused) 0.10f else 0.06f,
-                ),
+            .height(44.dp)
+            .then(
+                if (focused) {
+                    Modifier.dropShadow(
+                        pillShape,
+                        Shadow(radius = 8.dp, color = apple.blue, alpha = 0.10f),
+                    )
+                } else Modifier
             )
-            .background(scheme.surfaceContainerHigh, pillShape)
-            .border(width = if (focused) 1.2.dp else 0.7.dp, color = borderColor, shape = pillShape)
-            .padding(horizontal = 16.dp),
+            .background(bgColor, pillShape)
+            .border(width = if (focused) 1.dp else 0.5.dp, color = borderColor, shape = pillShape)
+            .padding(horizontal = 13.dp),
     ) {
         Icon(
             imageVector = Icons.Filled.Search,
             contentDescription = null,
-            tint = if (focused) scheme.primary else Ink.secondary,
-            modifier = Modifier.size(20.dp),
+            tint = if (focused) apple.blue else apple.secondaryLabel,
+            modifier = Modifier.size(19.dp),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(9.dp))
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier.weight(1f),
         ) {
             if (query.isEmpty()) {
                 Text(
-                    text = "搜索内容、文字、相册、时间",
-                    color = Ink.muted,
-                    fontSize = 14.sp,
+                    text = "画面、文字、焦段/RAW、时间（如 去年 海边）",
+                    color = apple.tertiaryLabel,
+                    fontSize = 14.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -332,11 +458,11 @@ private fun FloatingSearchPill(
                 singleLine = true,
                 interactionSource = interaction,
                 textStyle = TextStyle(
-                    color = scheme.onSurface,
-                    fontSize = 15.sp,
+                    color = apple.label,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Normal,
                 ),
-                cursorBrush = SolidColor(scheme.primary),
+                cursorBrush = SolidColor(apple.blue),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
                 modifier = Modifier.fillMaxWidth(),
@@ -350,16 +476,16 @@ private fun FloatingSearchPill(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
-                    .background(scheme.onSurface.copy(alpha = 0.08f), CircleShape)
+                    .background(apple.tertiaryLabel, CircleShape)
                     .clickable { onQueryChange("") },
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "清空",
-                    tint = scheme.onSurface.copy(alpha = 0.75f),
-                    modifier = Modifier.size(15.dp),
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp),
                 )
             }
         }
@@ -372,21 +498,26 @@ private fun IndexingStatusBanner(
     progress: Float,
     modifier: Modifier = Modifier,
 ) {
+    val apple = AppleTheme.colors
     val shape = RoundedCornerShape(Radius.row)
     Column(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, shape)
-            .border(0.6.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), shape)
+            .background(apple.groupedBackground, shape)
+            .border(0.6.dp, apple.separator.copy(alpha = 0.16f), shape)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = apple.secondaryLabel,
+            style = TextStyle(fontFeatureSettings = "tnum"),
         )
         Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
             progress = { progress.coerceIn(0f, 1f) },
+            color = apple.blue,
+            trackColor = apple.fill,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
@@ -395,18 +526,26 @@ private fun IndexingStatusBanner(
     }
 }
 
-/** 分区结果网格:每区一个标题行(跨列)+ 该区命中项。 */
+/** 分区结果网格：与图库首页/相册详情统一，0dp 左右贴边 + 1.5dp 极细白缝。 */
 @Composable
 private fun SectionedGrid(
+    gridState: LazyGridState,
     sections: List<SearchSection>,
+    horizontalInset: Dp,
     extraBottomPadding: Dp,
     onOpenViewer: (String, Long) -> Unit,
 ) {
+    val apple = AppleTheme.colors
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(PageInsets.GridGap),
+        verticalArrangement = Arrangement.spacedBy(PageInsets.GridGap),
         contentPadding = PaddingValues(
-            start = PageInsets.H, top = 4.dp, end = PageInsets.H,
+            start = PageInsets.GridEdge,
+            end = PageInsets.GridEdge,
+            top = 4.dp,
             bottom = 16.dp + extraBottomPadding,
         ),
     ) {
@@ -419,19 +558,22 @@ private fun SectionedGrid(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = PageInsets.Cell, end = PageInsets.Cell, top = 12.dp, bottom = 6.dp),
+                        .padding(start = horizontalInset, end = horizontalInset, top = 14.dp, bottom = 6.dp),
                 ) {
                     Text(
                         text = sec.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Ink.primary,
+                        letterSpacing = (-0.2).sp,
+                        color = apple.label,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "· ${sec.hits.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Ink.muted,
+                        text = "${sec.hits.size} 项",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = apple.secondaryLabel,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
@@ -442,66 +584,123 @@ private fun SectionedGrid(
     }
 }
 
-/** 单个命中:缩略图 + (OCR 命中片段)说明条。 */
+/** 单个命中：全幅零圆角缩略图 + 顶部不遮挡 RAW/LEICA 角标的 OCR 命中片段条。 */
 @Composable
 private fun HitCell(hit: SearchHit, onOpenViewer: (String, Long) -> Unit) {
     Box {
         MediaThumbnail(
             item = hit.item,
+            cellPadding = 0.dp,
+            cornerRadius = 0.dp,
             onClick = { onOpenViewer(hit.item.uri.toString(), -1L) },
         )
         hit.note?.takeIf { it.isNotBlank() }?.let { note ->
-            Text(
-                text = note,
-                color = Color.White,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(Radius.micro))
-                    .background(Color.Black.copy(alpha = 0.56f))
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-            )
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.62f),
+                            1f to Color.Transparent,
+                        ),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = note,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
-/** 空态内容:分组浮雕卡片承载最近搜索 + 动态引导词 + 高频标签 + 索引覆盖胶囊。 */
+private data class QuickExploreSpec(
+    val title: String,
+    val subtitle: String,
+    val query: String,
+    val icon: ImageVector,
+    val tint: Color,
+)
+
+/** 引导态：2×2 快捷类型探索 + 最近搜索 + 灵感推荐 + 高频 AI 标签 + 双轨索引覆盖仪表卡。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GuideContent(
     recentSearches: List<String>,
     guideWords: List<String>,
-    topLabels: List<com.galleryai.data.db.LabelCount>,
+    topLabels: List<LabelCount>,
     indexedCount: Int,
     totalCount: Int,
     ocrCount: Int,
+    exifCount: Int,
+    isIndexing: Boolean,
     extraBottomPadding: Dp,
     horizontalInset: Dp,
     onQuery: (String) -> Unit,
     onDeleteHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onLabelChip: (com.galleryai.data.db.LabelCount) -> Unit,
+    onLabelChip: (LabelCount) -> Unit,
+    onTriggerImmediateIndex: () -> Unit,
 ) {
+    val apple = AppleTheme.colors
+    val currentYear = remember { LocalDate.now().year }
+    val quickScopes = remember(currentYear, apple) {
+        listOf(
+            QuickExploreSpec("RAW 底片", "DNG 原片文件", ".dng", Icons.Filled.Camera, apple.orange),
+            QuickExploreSpec("视频影像", "全部视频片段", "视频", Icons.Filled.Videocam, apple.blue),
+            QuickExploreSpec("${currentYear}年", "今年拍摄记录", "${currentYear}年", Icons.Filled.PhotoLibrary, apple.green),
+            QuickExploreSpec("上个月", "近期回顾", "上个月", Icons.Filled.History, apple.purple),
+        )
+    }
+
     Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = horizontalInset)
-            .padding(top = 4.dp, bottom = 24.dp + extraBottomPadding),
+            .padding(top = 6.dp, bottom = 24.dp + extraBottomPadding),
     ) {
+        // 1) 2×2 快捷类型探索 Bento 区（不依赖模型冷启动即可秒搜）
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "快速筛选",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = apple.secondaryLabel,
+            )
+            quickScopes.chunked(2).forEach { rowItems ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    rowItems.forEach { scope ->
+                        QuickExploreTile(
+                            spec = scope,
+                            onClick = { onQuery(scope.query) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2) 最近搜索
         if (recentSearches.isNotEmpty()) {
             SearchGuideCard(
                 title = "最近搜索",
                 trailing = {
                     Text(
-                        "清空",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = "清空",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = apple.blue,
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable { onClearHistory() }
@@ -520,7 +719,7 @@ private fun GuideContent(
                                 Icon(
                                     Icons.Filled.History,
                                     contentDescription = null,
-                                    tint = Ink.muted,
+                                    tint = apple.secondaryLabel,
                                     modifier = Modifier.size(14.dp),
                                 )
                             },
@@ -532,6 +731,7 @@ private fun GuideContent(
             }
         }
 
+        // 3) 灵感推荐
         if (guideWords.isNotEmpty()) {
             SearchGuideCard(title = "试试搜索") {
                 FlowRow(
@@ -545,7 +745,7 @@ private fun GuideContent(
                                 Icon(
                                     Icons.Filled.AutoAwesome,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                    tint = apple.blue,
                                     modifier = Modifier.size(13.dp),
                                 )
                             },
@@ -556,8 +756,9 @@ private fun GuideContent(
             }
         }
 
+        // 4) AI 语义识别高频标签
         if (topLabels.isNotEmpty()) {
-            SearchGuideCard(title = "按内容快速筛选") {
+            SearchGuideCard(title = "画面内容标签") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -574,27 +775,214 @@ private fun GuideContent(
             }
         }
 
-        // 索引覆盖状态胶囊
-        val statusShape = RoundedCornerShape(Radius.row)
+        // 5) 三轨离线索引仪表盘卡
+        IndexTelemetryCard(
+            indexedCount = indexedCount,
+            totalCount = totalCount,
+            ocrCount = ocrCount,
+            exifCount = exifCount,
+            isIndexing = isIndexing,
+            onTriggerImmediateIndex = onTriggerImmediateIndex,
+        )
+    }
+}
+
+@Composable
+private fun QuickExploreTile(
+    spec: QuickExploreSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val apple = AppleTheme.colors
+    val shape = RoundedCornerShape(15.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        animationSpec = MotionSpec.springSnappy(),
+        label = "quickExploreScale",
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(58.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(
+                color = if (apple.isDark) apple.secondaryGrouped else apple.groupedBackground,
+                shape = shape,
+            )
+            .border(
+                width = 0.5.dp,
+                color = apple.separator.copy(alpha = if (apple.isDark) 0.25f else 0.14f),
+                shape = shape,
+            )
+            .clip(shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
+    ) {
+        AppleIconBadge(icon = spec.icon, containerColor = spec.tint)
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = spec.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = apple.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = spec.subtitle,
+                fontSize = 11.sp,
+                color = apple.secondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = apple.tertiaryLabel,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun IndexTelemetryCard(
+    indexedCount: Int,
+    totalCount: Int,
+    ocrCount: Int,
+    exifCount: Int,
+    isIndexing: Boolean,
+    onTriggerImmediateIndex: () -> Unit,
+) {
+    val apple = AppleTheme.colors
+    val cardShape = RoundedCornerShape(Radius.card)
+    val denom = totalCount.coerceAtLeast(1).toFloat()
+    val aiFrac = (indexedCount / denom).coerceIn(0f, 1f)
+    val ocrFrac = (ocrCount / denom).coerceIn(0f, 1f)
+    val exifFrac = (exifCount / denom).coerceIn(0f, 1f)
+    val needCatchUp = totalCount > 0 && (indexedCount < totalCount || ocrCount < totalCount || exifCount < totalCount)
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                color = if (apple.isDark) apple.secondaryGrouped else apple.groupedBackground,
+                shape = cardShape,
+            )
+            .border(
+                width = 0.5.dp,
+                color = apple.separator.copy(alpha = if (apple.isDark) 0.25f else 0.14f),
+                shape = cardShape,
+            )
+            .padding(14.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "端侧离线索引状态",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = apple.secondaryLabel,
+                modifier = Modifier.weight(1f),
+            )
+            if (needCatchUp && !isIndexing) {
+                Text(
+                    text = "立即补全",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = apple.blue,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(apple.blue.copy(alpha = 0.12f), CircleShape)
+                        .clickable { onTriggerImmediateIndex() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+        IndexProgressRow(
+            label = "画面语义识别",
+            countText = if (totalCount > 0 && indexedCount >= totalCount) "已全量就绪 ($indexedCount)" else "$indexedCount / $totalCount",
+            fraction = aiFrac,
+            tint = apple.blue,
+            done = totalCount > 0 && indexedCount >= totalCount,
+        )
+        IndexProgressRow(
+            label = "照片文字（OCR）",
+            countText = if (totalCount > 0 && ocrCount >= totalCount) "已全量就绪 ($ocrCount)" else if (ocrCount > 0) "$ocrCount / $totalCount" else "准备中",
+            fraction = ocrFrac,
+            tint = apple.green,
+            done = totalCount > 0 && ocrCount >= totalCount,
+        )
+        IndexProgressRow(
+            label = "拍摄参数（EXIF）",
+            countText = if (totalCount > 0 && exifCount >= totalCount) "已全量就绪 ($exifCount)" else "$exifCount / $totalCount",
+            fraction = exifFrac,
+            tint = apple.orange,
+            done = totalCount > 0 && exifCount >= totalCount,
+        )
+    }
+}
+
+@Composable
+private fun IndexProgressRow(
+    label: String,
+    countText: String,
+    fraction: Float,
+    tint: Color,
+    done: Boolean,
+) {
+    val apple = AppleTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = label,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = apple.label,
+                modifier = Modifier.weight(1f),
+            )
+            if (done) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                text = countText,
+                fontSize = 12.sp,
+                color = apple.secondaryLabel,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f), statusShape)
-                .border(0.6.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f), statusShape)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(apple.fill),
         ) {
-            Text(
-                text = buildString {
-                    append("内容索引 ")
-                    append(
-                        if (indexedCount >= totalCount && totalCount > 0) "已就绪($indexedCount 张)"
-                        else "$indexedCount/$totalCount 张，新照片自动补齐"
-                    )
-                    append(" · 文字索引 ")
-                    append(if (ocrCount > 0) "$ocrCount 张" else "准备中")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(4.dp)
+                    .background(tint, CircleShape),
             )
         }
     }
@@ -606,19 +994,16 @@ private fun SearchGuideCard(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val apple = AppleTheme.colors
     val cardShape = RoundedCornerShape(Radius.card)
     Surface(
         shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (apple.isDark) apple.secondaryGrouped else apple.groupedBackground,
         modifier = Modifier
             .fillMaxWidth()
-            .dropShadow(
-                shape = cardShape,
-                shadow = Shadow(radius = 8.dp, color = Color.Black, alpha = 0.04f),
-            )
             .border(
-                width = 0.6.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                width = 0.5.dp,
+                color = apple.separator.copy(alpha = if (apple.isDark) 0.25f else 0.14f),
                 shape = cardShape,
             ),
     ) {
@@ -629,9 +1014,9 @@ private fun SearchGuideCard(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Ink.primary,
+                    color = apple.label,
                     modifier = Modifier.weight(1f),
                 )
                 trailing?.invoke()
@@ -650,6 +1035,7 @@ private fun TactileTagChip(
     onClose: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val apple = AppleTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -658,7 +1044,7 @@ private fun TactileTagChip(
         label = "tagChipPress",
     )
     val shape = CircleShape
-    val scheme = MaterialTheme.colorScheme
+    val chipBg = if (apple.isDark) apple.tertiaryGrouped else apple.secondaryGrouped
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -667,8 +1053,8 @@ private fun TactileTagChip(
                 scaleX = scale
                 scaleY = scale
             }
-            .background(scheme.surface, shape)
-            .border(0.7.dp, scheme.onSurface.copy(alpha = 0.09f), shape)
+            .background(chipBg, shape)
+            .border(0.6.dp, apple.separator.copy(alpha = if (apple.isDark) 0.28f else 0.16f), shape)
             .clip(shape)
             .clickable(
                 interactionSource = interaction,
@@ -685,7 +1071,7 @@ private fun TactileTagChip(
             text = label,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
-            color = scheme.onSurface,
+            color = apple.label,
             maxLines = 1,
         )
         if (badge != null) {
@@ -693,8 +1079,9 @@ private fun TactileTagChip(
             Text(
                 text = badge,
                 fontSize = 11.sp,
-                color = Ink.muted,
+                color = apple.secondaryLabel,
                 maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
         if (onClose != null) {
@@ -702,66 +1089,11 @@ private fun TactileTagChip(
             Icon(
                 imageVector = Icons.Filled.Close,
                 contentDescription = "删除「$label」",
-                tint = Ink.muted,
+                tint = apple.secondaryLabel,
                 modifier = Modifier
                     .size(14.dp)
                     .clickable { onClose() },
             )
         }
-    }
-}
-
-@Composable
-private fun ResultFilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = MotionSpec.springSnappy(),
-        label = "filterPillPress",
-    )
-    val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (selected) Ink.primary else scheme.surfaceContainerLow,
-        animationSpec = MotionSpec.quick(),
-        label = "filterPillBg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) Color.White else scheme.onSurface,
-        animationSpec = MotionSpec.quick(),
-        label = "filterPillFg",
-    )
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .background(bg, CircleShape)
-            .then(
-                if (!selected) Modifier.border(0.7.dp, scheme.onSurface.copy(alpha = 0.08f), CircleShape)
-                else Modifier
-            )
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 13.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg,
-            maxLines = 1,
-        )
     }
 }

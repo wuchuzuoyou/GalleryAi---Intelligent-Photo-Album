@@ -24,6 +24,8 @@ class HueSatOp(private val preserveHighlightHeadroom: Boolean = false) {
     /** 默认迭代轮数。 */
     var rounds: Int = HueSatMap.DEFAULT_ROUNDS
 
+    private val coeff3 = FloatArray(3)
+
     /**
      * 正向施加（原地）。
      *
@@ -142,6 +144,99 @@ class HueSatOp(private val preserveHighlightHeadroom: Boolean = false) {
      * 伪逆（原地）：求 x 使 `apply(x) ≈ rgb`。
      * @return 最后一轮的相对残差之和（诊断用，正常 <1e-3；接近 1 表示撞到截断天花板、无解）
      */
+    /**
+     * 目标 HueSatMap 的逆映射，**按参考实现的 (h,s) 空间不动点迭代**。
+     *
+     * 与 [invertInPlace] 的区别（这也是 OPPO 大师模式整幅偏品红的原因）：
+     *  - [invertInPlace] 在 RGB 空间迭代，每轮用"当前点的正向响应"修正并重建 RGB，
+     *    v 会随之漂移；OPPO 的 X9U profile sat 增益达 1.82，微小的 v 漂移会让
+     *    迭代落到不同的不动点，残留一部分饱和放大（实测 R +24% / G −15%）。
+     *  - 这里照 `gpu.py: inverse_hsm_t` 的做法：固定目标 (h1,s1) 只迭代 h/s，
+     *    每轮查表的**系数**而不是正向响应的比值，v 只在最后除一次。
+     *
+     * 表按 `vd == 1`（DNG 的 2D HueSatMap）处理；vd > 1 时退回 [invertInPlace]。
+     */
+    fun invertInPlaceHs(
+        rgb: FloatArray,
+        table: FloatArray,
+        dims: IntArray,
+        maxRounds: Int = rounds,
+        srgbEncoded: Boolean = false,
+    ) {
+        if (dims.size < 3 || dims[2] != 1) {
+            invertInPlace(rgb, table, dims)
+            return
+        }
+        var r = rgb[0]
+        var g = rgb[1]
+        var b = rgb[2]
+        if (r < 0f) r = 0f
+        if (g < 0f) g = 0f
+        if (b < 0f) b = 0f
+        if (srgbEncoded) {
+            r = FilmMath.srgbEncode(r)
+            g = FilmMath.srgbEncode(g)
+            b = FilmMath.srgbEncode(b)
+        }
+        FilmMath.rgbToHsv(r, g, b, hsv0)
+        val h1 = hsv0[0]
+        val s1 = hsv0[1]
+        val v1 = hsv0[2]
+        var h = h1
+        var s = s1
+        var mh = 0f
+        var ms = 1f
+        var mv = 1f
+        for (i in 0 until maxRounds) {
+            sampleCoeffs(h, s, table, dims[0], dims[1], coeff3)
+            mh = coeff3[0]
+            ms = coeff3[1]
+            mv = coeff3[2]
+            h = FilmMath.rem6(h1 - mh / 60f)
+            val ns = s1 / (if (ms > 1e-4f) ms else 1e-4f)
+            s = if (ns < 0f) 0f else if (ns > 1f) 1f else ns
+        }
+        sampleCoeffs(h, s, table, dims[0], dims[1], coeff3)
+        mv = coeff3[2]
+        FilmMath.hsvToRgb(h, s, v1 / (if (mv > 1e-4f) mv else 1e-4f), next3)
+        rgb[0] = if (srgbEncoded) FilmMath.srgbDecode(next3[0]) else next3[0]
+        rgb[1] = if (srgbEncoded) FilmMath.srgbDecode(next3[1]) else next3[1]
+        rgb[2] = if (srgbEncoded) FilmMath.srgbDecode(next3[2]) else next3[2]
+    }
+
+    /** 只查表返回 (hueShift, satGain, valueGain)，2D 双线性（vd == 1）。 */
+    private fun sampleCoeffs(
+        hue: Float,
+        sat: Float,
+        table: FloatArray,
+        hd: Int,
+        sd: Int,
+        out: FloatArray,
+    ) {
+        val hs = hue * (hd / 6f)
+        val ss = sat * (sd - 1)
+        val hf0 = kotlin.math.floor(hs)
+        val h0 = (hf0.toInt() % hd + hd) % hd
+        val hf = hs - hf0
+        val h1 = (h0 + 1) % hd
+        var s0 = kotlin.math.floor(ss).toInt()
+        if (s0 < 0) s0 = 0
+        if (s0 > sd - 2) s0 = sd - 2
+        val sf = ss - s0
+        val s1 = if (s0 + 1 > sd - 1) sd - 1 else s0 + 1
+        val w00 = (1f - hf) * (1f - sf)
+        val w01 = (1f - hf) * sf
+        val w10 = hf * (1f - sf)
+        val w11 = hf * sf
+        val i00 = (h0 * sd + s0) * 3
+        val i01 = (h0 * sd + s1) * 3
+        val i10 = (h1 * sd + s0) * 3
+        val i11 = (h1 * sd + s1) * 3
+        out[0] = w00 * table[i00] + w01 * table[i01] + w10 * table[i10] + w11 * table[i11]
+        out[1] = w00 * table[i00 + 1] + w01 * table[i01 + 1] + w10 * table[i10 + 1] + w11 * table[i11 + 1]
+        out[2] = w00 * table[i00 + 2] + w01 * table[i01 + 2] + w10 * table[i10 + 2] + w11 * table[i11 + 2]
+    }
+
     fun invertInPlace(rgb: FloatArray, table: FloatArray, dims: IntArray): Float {
         var r = rgb[0]
         var g = rgb[1]

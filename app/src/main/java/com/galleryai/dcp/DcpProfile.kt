@@ -3,6 +3,7 @@ package com.galleryai.dcp
 import android.content.Context
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import com.galleryai.data.DngMetadata
 import com.galleryai.hncs.HncsRaw
 import java.io.File
 import java.io.FileNotFoundException
@@ -59,6 +60,8 @@ class DcpProfile(
     val forwardMatrix1: FloatArray? = null,
     val forwardMatrix2: FloatArray? = null,
     val uniqueCameraModel: String = cameraModel,
+    /** Whether [DngMetadata.applyTo] has already adapted [colorMatrix1]/[colorMatrix2] to a specific DNG shot. */
+    val shotCalibrated: Boolean = false,
 ) {
     val hasHueSat: Boolean get() = hueSat1 != null && hueSat2 != null && hueSatDims[0] > 0
     val hasLookTable: Boolean get() = lookTable != null && lookDims[0] > 0
@@ -66,6 +69,40 @@ class DcpProfile(
     /** 表数据规模（日志/内存观测用）。 */
     val tableBytes: Int
         get() = ((hueSat1?.size ?: 0) + (hueSat2?.size ?: 0) + (lookTable?.size ?: 0)) * 4
+
+    /** Returns a copy with adapted `ColorMatrix1/2` (e.g. calibrated for DNG AnalogBalance). */
+    fun withColorMatrices(
+        cm1: FloatArray?,
+        cm2: FloatArray?,
+        shotCalibrated: Boolean = true,
+    ): DcpProfile = DcpProfile(
+        id = id,
+        name = name,
+        cameraModel = cameraModel,
+        lens = lens,
+        hueSatDims = hueSatDims,
+        hueSat1 = hueSat1,
+        hueSat2 = hueSat2,
+        hueSatEncoding = hueSatEncoding,
+        lookDims = lookDims,
+        lookTable = lookTable,
+        lookEncoding = lookEncoding,
+        toneCurve = toneCurve,
+        baselineExposureOffset = baselineExposureOffset,
+        illuminant1 = illuminant1,
+        illuminant2 = illuminant2,
+        colorMatrix1 = cm1,
+        colorMatrix2 = cm2,
+        forwardMatrix1 = forwardMatrix1,
+        forwardMatrix2 = forwardMatrix2,
+        uniqueCameraModel = uniqueCameraModel,
+        shotCalibrated = shotCalibrated,
+    )
+
+    companion object {
+        const val DNG_EMBEDDED_ID = "dng_embedded"
+        const val DNG_EMBEDDED_SOURCE = "dng_embedded"
+    }
 }
 
 enum class DcpLens(val label: String, val order: Int) {
@@ -362,6 +399,19 @@ object DcpCatalog {
             // 无 EXIF 不致命：默认主摄
         } catch (_: Exception) {
         }
+        val dngMeta = runCatching {
+            when {
+                rawFile != null -> DngMetadata.read(rawFile.absolutePath)
+                uniqueModel.isBlank() || make.isBlank() || model.isBlank() ->
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { DngMetadata.read(it.fileDescriptor) }
+                else -> null
+            }
+        }.getOrNull()
+        if (dngMeta != null) {
+            if (uniqueModel.isBlank()) uniqueModel = dngMeta.uniqueCameraModel
+            if (make.isBlank()) make = dngMeta.make
+            if (model.isBlank()) model = dngMeta.model
+        }
         // 部分 DNG（包括 14 Ultra 样张）把焦距放在主 IFD，未放在 Exif 子 IFD。
         // 胶片显影已有本地副本；外观面板读不到 EXIF 时从原始文件描述符补读。
         val rawFocal = runCatching {
@@ -375,7 +425,7 @@ object DcpCatalog {
         }.getOrNull()
         val reported35 = validFocal(rawFocal?.getOrNull(0)) ?: validFocal(focal35)
         val physical = validFocal(rawFocal?.getOrNull(1)) ?: validFocal(focal)
-        val (bodyLabel, isSource) = bodyInfo(make, model)
+        val (bodyLabel, isSource) = bodyInfo(make, model.ifBlank { uniqueModel })
         val (lens, equivalent) = resolveLens(isSource, reported35, physical)
         val camera = when {
             model.isBlank() -> ""
@@ -446,6 +496,7 @@ object DcpCatalog {
         Triple("24031pn0d", "Xiaomi 14 Ultra", true),
         Triple("2405cpx3d", "Xiaomi 14 Ultra", true),
         Triple("17 ultra", "Xiaomi 17 Ultra", false),
+        Triple("25128pna1c", "Xiaomi 17 Ultra", false),
         Triple("13 ultra", "Xiaomi 13 Ultra", false),
     )
 

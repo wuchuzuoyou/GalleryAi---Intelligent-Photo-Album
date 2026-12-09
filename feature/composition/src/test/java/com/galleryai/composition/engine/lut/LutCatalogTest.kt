@@ -73,8 +73,6 @@ class LutCatalogTest {
                 )
             } else if (dAg >= -1e-4f) {
                 // 同一档 aggressiveness:两者 maxStrength 理论相同,但 aggr 只存 3 位小数,
-                // 而上限公式 0.9/(0.5+aggr) 用的是生成时的全精度值 —— 0.62548 被两套
-                // 脚本分别取整成 0.625 / 0.626(kodak_5207_cine vs hncs_fuji_classic_chrome)。
                 // 容差放到 2e-3 刚好覆盖 3 位小数的取整误差,又不至于放过真实的公式错误。
                 assertTrue(
                     "${a.id}(aggr=${a.aggressiveness}, max=${a.maxStrength}) 与 " +

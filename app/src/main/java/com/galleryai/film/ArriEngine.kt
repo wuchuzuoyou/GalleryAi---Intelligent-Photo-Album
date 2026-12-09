@@ -187,13 +187,9 @@ internal class ArriEngine private constructor(
             21 to 6504f, 22 to 7504f, 23 to 5003f, 24 to 3200f,
         )
 
-        /** 曝光增益：把 ACR 参考渲染的 display mid grey 放到 0.18（对齐 AnyCam `arri.exposure`）。 */
-        fun exposure(baselineEv: Float, ev: Float, headroom: Float = 1f): Float {
-            val be = baselineEv
-            val white = 2f.pow(-max(0f, be))
-            val grey = ACR_BLACK + ACR_GREY_IN * (white - ACR_BLACK)
-            return headroom * 2f.pow(ev) * 0.18f / grey
-        }
+        /** 曝光增益：线性把源 18% 灰（ACR3 0.0941414·2^-BE）映射到 LogC3 的 0.18（对齐 AnyCam `scene_exposure`）。 */
+        fun exposure(baselineEv: Float, ev: Float, headroom: Float = 1f): Float =
+            headroom * 2f.pow(ev + baselineEv) * (0.18f / ACR_GREY_IN)
 
         fun create(
             source: DcpProfile,
@@ -224,12 +220,14 @@ internal class ArriEngine private constructor(
                     .also { matrix -> for (i in matrix.indices) matrix[i] /= neutral[i % 3] }
             }
             val table = if (useHueSat && source.hueSat1 != null) {
-                require(source.hueSatDims.size >= 3 && source.hueSatDims[2] == 1) {
-                    "ARRI 显影要求二维 HueSatMap 的源 DCP"
+                require(source.hueSatDims.size >= 3 && source.hueSatDims[0] > 0 && source.hueSatDims[1] >= 1 && source.hueSatDims[2] >= 1) {
+                    "ARRI 显影的源 DCP HueSatMap 维度无效"
                 }
                 LeicaHueSat2d(
-                    source.hueSatDims[0], source.hueSatDims[1],
+                    source.hueSatDims[0],
+                    source.hueSatDims[1],
                     LeicaDcpBridge.mix(source.hueSat1, source.hueSat2 ?: source.hueSat1, weight),
+                    source.hueSatDims[2],
                 )
             } else null
             val awg = FilmMath.matMul(xyzToAwg3, FilmMath.matMul(LeicaDcpBridge.adapt(d50, d65), proPhotoToXyz))

@@ -2,6 +2,11 @@ package com.galleryai.ui.photos
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import coil.imageLoader
+import coil.request.ImageRequest
+import com.galleryai.data.MediaStoreThumbFetcher
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -327,12 +332,34 @@ fun ZoomableImage(
         ) {
             val fitted = if (photoAspectRatio > 0f) Modifier.aspectRatio(photoAspectRatio)
                 else Modifier.fillMaxSize()
+            val context = LocalContext.current
+            val viewerModel = remember(context, model) {
+                if (model is Uri) {
+                    val uriKey = model.toString()
+                    val cache = context.imageLoader.memoryCache
+                    val cachedThumb = cache?.keys
+                        ?.asSequence()
+                        ?.filter { it.key == uriKey }
+                        ?.mapNotNull { k -> cache[k]?.bitmap }
+                        ?.maxByOrNull { it.width * it.height }
+                        ?.let { BitmapDrawable(context.resources, it) }
+                    ImageRequest.Builder(context)
+                        .data(model)
+                        .crossfade(false)
+                        .apply { if (cachedThumb != null) placeholder(cachedThumb) }
+                        .setParameter(MediaStoreThumbFetcher.FULL_PREVIEW_PARAM, true, memoryCacheKey = "viewer")
+                        .build()
+                } else {
+                    model
+                }
+            }
             // v5.1.5：撤掉 v5.1.4 的「1024 低清层 + 原尺寸淡入」。
             // 低清请求会命中 MediaStoreThumbFetcher，拿到的 RAW 缩略图偏暗，
             // 而原尺寸层没成功时用户就一直看到那张暗图 —— 比短暂白屏更糟。
-            // 回到 v5.1.2 的单层原图解码（与 vc247 一致）。
+            // 回到 v5.1.2 的单层原图解码（与 vc247 一致）；DNG 大图通过 DngPreviewLoader
+            // 直接解码内嵌全分辨率 JPEG，避免 100% 查看时落在系统低清缩略图上模糊。
             AsyncImage(
-                model = model,
+                model = viewerModel,
                 contentDescription = contentDescription,
                 onSuccess = { state ->
                     val bitmap = (state.result.drawable as? BitmapDrawable)?.bitmap

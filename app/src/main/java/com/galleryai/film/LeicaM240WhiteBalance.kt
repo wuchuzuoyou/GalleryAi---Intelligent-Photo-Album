@@ -5,8 +5,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
-/** AnyCam 1.1.0 Typ 240 AWB, including the DSP's signed 16-bit weights. */
+/** Leica Typ 240 AWB (`anycam/engines/m240_awb.py`): auto, presets, and 63-step Kelvin ladder. */
 internal class LeicaM240WhiteBalance(bytes: ByteArray) {
     private val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
         require(bytes.copyOf(8).toString(Charsets.US_ASCII) == "M240AWB1")
@@ -20,7 +21,9 @@ internal class LeicaM240WhiteBalance(bytes: ByteArray) {
     private val defaultX = shorts(16)
     private val defaultY = shorts(16)
     private val curves = Array(8) { shorts(7) }
-    private val gray = run { data.position(data.position() + (16 + 128) * 2); shorts(3) }
+    private val presetsXy = shorts(16).let { p -> List(8) { i -> p[2 * i] to p[2 * i + 1] } }
+    private val kelvinXy = shorts(128).let { k -> List(64) { i -> k[2 * i] to k[2 * i + 1] } }
+    private val gray = shorts(3)
     private val locus = shorts(7)
     private val threshold = IntArray(6) { data.short.toInt() and 65535 }
     private val calibration = IntArray(8) { data.short.toInt() and 65535 }
@@ -171,51 +174,100 @@ internal class LeicaM240WhiteBalance(bytes: ByteArray) {
             val limit = ((xf - pivotX) * div((locus[5] - pivotY) shl 6, locus[4] - pivotX) shr 6) + pivotY
             if (limit >= yf) y = limit
         }
-        val rx = ((x - x1) * div((r0 - r1) * 4, x0 - x1) + r1 * 4) shr 6
-        val by = ((y - y1) * div((b0 - b1) * 4, y0 - y1) + b1 * 4) shr 6
-        return Point(x, y, if (rx > 0) (65536 / rx).coerceAtMost(2000) else 0, if (by > 0) (65536 / by).coerceAtMost(2000) else 0)
+        return gainsAt(x, y)
     }
 
+    fun gainsAt(x: Int, y: Int): Point {
+        val (x0, x1, y0, y1) = axis
+        val (r0, b0, r1, b1) = reference
+        val rx = ((x - x1) * div((r0 - r1) * 4, x0 - x1) + r1 * 4) shr 6
+        val by = ((y - y1) * div((b0 - b1) * 4, y0 - y1) + b1 * 4) shr 6
+        return Point(
+            x, y,
+            if (rx > 0) (65536 / rx).coerceAtMost(2000) else 0,
+            if (by > 0) (65536 / by).coerceAtMost(2000) else 0,
+        )
+    }
+
+    fun pointFor(spec: String): Point? {
+        val key = spec.trim().lowercase()
+        PRESET_NAMES[key]?.let { idx ->
+            val (px, py) = presetsXy[idx.coerceIn(0, presetsXy.lastIndex)]
+            return gainsAt(px, py)
+        }
+        if (',' in key) return null
+        val kVal = (if (key.endsWith("k")) key.dropLast(1) else key).toDoubleOrNull() ?: return null
+        if (!kVal.isFinite()) return null
+        val kc = kVal.coerceIn(KELVIN_STEPS.first(), KELVIN_STEPS.last())
+        var i = 0
+        while (i < KELVIN_STEPS.size - 2 && KELVIN_STEPS[i + 1] < kc) i++
+        val a = KELVIN_STEPS[i]
+        val b = KELVIN_STEPS[i + 1]
+        val t = if (kc <= a) 0.0 else (kc - a) / (b - a)
+        val x = (kelvinXy[i].first + (kelvinXy[i + 1].first - kelvinXy[i].first) * t).roundToInt()
+        val y = (kelvinXy[i].second + (kelvinXy[i + 1].second - kelvinXy[i].second) * t).roundToInt()
+        return gainsAt(x, y)
+    }
+
+    fun targetScaleFor(look: LeicaM240Look, whiteScene: FloatArray, spec: String): FloatArray? {
+        val trimmed = spec.trim()
+        if (trimmed.equals("camera", ignoreCase = true)) return null
+        val mapping = look.adobe
+        val adobeNeutral = LeicaDcpBridge.neutralOfWhite(
+            whiteScene, CM1, CM2, mapping.illuminant1Kelvin, mapping.illuminant2Kelvin,
+        )
+        pointFor(trimmed)?.let { pt ->
+            return targetScale(adobeNeutral, pt)
+        }
+        val asShotDuv = LeicaColorTemperature.duvOf(whiteScene)
+        val targetWhite = LeicaColorTemperature.manualWhite(trimmed, asShotDuv) ?: return null
+        val targetNeutral = LeicaDcpBridge.neutralOfWhite(
+            targetWhite, CM1, CM2, mapping.illuminant1Kelvin, mapping.illuminant2Kelvin,
+        )
+        return FloatArray(3) { adobeNeutral[it] / targetNeutral[it] }
+    }
+
+    /** Single-pass Typ 240 AWB bridged under the source's fixed scene white (`whiteScene`). */
     fun solve(
-        profile: DcpProfile, look: LeicaM240Look, samples: ShortArray, exposureGain: Float, bv: Int,
+        profile: DcpProfile,
+        camMul: FloatArray,
+        look: LeicaM240Look,
+        samples: ShortArray,
+        exposureGain: Float,
+        bv: Int,
         cancelled: () -> Boolean,
     ): Balance {
         require(samples.size >= 2700 && samples.size % 2700 == 0)
+        if (cancelled()) throw CancellationException("已取消自动白平衡")
         val pixelsPerBlock = samples.size / 2700
         val linear = FloatArray(samples.size) { (samples[it].toInt() and 65535) / 65535f }
-        val transformed = FloatArray(samples.size)
-        val counts = IntArray(2700)
-        val seen = HashSet<Pair<Int, Int>>(8)
         val mapping = look.adobe
-        fun neutral(white: FloatArray) = LeicaDcpBridge.neutralOfWhite(white, CM1, CM2, mapping.illuminant1Kelvin, mapping.illuminant2Kelvin)
-        var white = floatArrayOf(0.95047f, 1f, 1.08883f)
-        var point = Point(0, 0, 256, 256)
-        repeat(8) {
-            if (cancelled()) throw CancellationException("已取消自动白平衡")
-            val bridge = LeicaDcpBridge.create(profile, mapping, white, targetScale = neutral(white), iterativeInverseRounds = 24)
-            linear.copyInto(transformed)
-            bridge.toCameraCodes(transformed, linear.size / 3, exposureGain, 15000f, clampOutput = false)
-            for (block in 0 until 900) {
-                var r = 0.0
-                var g = 0.0
-                var b = 0.0
-                val start = block * pixelsPerBlock * 3
-                for (i in start until start + pixelsPerBlock * 3 step 3) {
-                    r += transformed[i]
-                    g += transformed[i + 1]
-                    b += transformed[i + 2]
-                }
-                counts[block * 3] = floor(r / pixelsPerBlock).toInt().coerceIn(0, 16383)
-                counts[block * 3 + 1] = floor(g / pixelsPerBlock).toInt().coerceIn(0, 16383)
-                counts[block * 3 + 2] = floor(b / pixelsPerBlock).toInt().coerceIn(0, 16383)
+        val whiteScene = LeicaDcpBridge.cameraWhite(profile, camMul)
+        val adobeNeutral = LeicaDcpBridge.neutralOfWhite(
+            whiteScene, CM1, CM2, mapping.illuminant1Kelvin, mapping.illuminant2Kelvin,
+        )
+        val bridge = LeicaDcpBridge.create(
+            profile, mapping, whiteScene, targetScale = adobeNeutral, iterativeInverseRounds = 24,
+        )
+        bridge.toCameraCodes(linear, linear.size / 3, exposureGain, 15000f, clampOutput = false)
+        val counts = IntArray(2700)
+        for (block in 0 until 900) {
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            val start = block * pixelsPerBlock * 3
+            for (i in start until start + pixelsPerBlock * 3 step 3) {
+                r += linear[i]
+                g += linear[i + 1]
+                b += linear[i + 2]
             }
-            point = select(counts, bv)
-            check(point.red > 0 && point.blue > 0) { "Typ 240 自动白平衡未得到可用增益" }
-            if (!seen.add(point.x to point.y)) return Balance(point, white, targetScale(neutral(white), point))
-            white = LeicaDcpBridge.sceneWhite(floatArrayOf(256f / point.red, 1f, 256f / point.blue),
-                CM1, CM2, mapping.illuminant1Kelvin, mapping.illuminant2Kelvin)
+            counts[block * 3] = floor(r / pixelsPerBlock).toInt().coerceIn(0, 16383)
+            counts[block * 3 + 1] = floor(g / pixelsPerBlock).toInt().coerceIn(0, 16383)
+            counts[block * 3 + 2] = floor(b / pixelsPerBlock).toInt().coerceIn(0, 16383)
         }
-        return Balance(point, white, targetScale(neutral(white), point))
+        val point = select(counts, bv)
+        check(point.red > 0 && point.blue > 0) { "Typ 240 自动白平衡未得到可用增益" }
+        return Balance(point, whiteScene, targetScale(adobeNeutral, point))
     }
 
     private fun targetScale(neutral: FloatArray, point: Point): FloatArray =
@@ -223,6 +275,22 @@ internal class LeicaM240WhiteBalance(bytes: ByteArray) {
 
     companion object {
         const val ASSET = "film/anycam/m240_awb.bin"
+        val PRESET_NAMES: Map<String, Int> = mapOf(
+            "daylight" to 0,
+            "cloudy" to 1,
+            "shade" to 2,
+            "tungsten" to 3,
+            "fluoro_warm" to 4,
+            "fluorescent" to 4,
+            "fluoro_cool" to 5,
+            "flash" to 6,
+        )
+        private val KELVIN_STEPS = DoubleArray(63).also { arr ->
+            var i = 0
+            for (k in 2000..5000 step 100) arr[i++] = k.toDouble()
+            for (k in 5200..8000 step 200) arr[i++] = k.toDouble()
+            for (k in 8300..13100 step 300) arr[i++] = k.toDouble()
+        }
         private val BV_COLUMNS = intArrayOf(0, 0, 1, 0, 2, 3, 0, 4, 0, 6, 5, 5, 5, 5, 5)
         private val CENTROID = intArrayOf(1, 2, 4, 5, 7, 9, 10, 11, 12, 13, 14)
         private val BRIGHTNESS_CLUSTERS = intArrayOf(1, 2, 4, 5, 7, 9, 11)

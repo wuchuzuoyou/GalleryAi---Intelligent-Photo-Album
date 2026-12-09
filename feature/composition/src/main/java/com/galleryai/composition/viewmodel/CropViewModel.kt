@@ -78,6 +78,9 @@ class CropViewModel @Inject constructor(
 
     /** 显示基础图(无 LUT 原貌,≤1024px;导出仍是全分辨率,预览分辨率不影响成品)。 */
     private var displayBase: Bitmap? = null
+    private var lutThumbBase: Bitmap? = null
+    private val lutThumbCache = android.util.LruCache<Pair<String, Float>, Bitmap>(64)
+    private val lutThumbDispatcher = Dispatchers.Default.limitedParallelism(2)
     private var lutJob: kotlinx.coroutines.Job? = null
 
     /** 切换影调/拖动强度后调度画布刷新(60ms 节流:滑杆高频回调合并成一次)。 */
@@ -162,6 +165,26 @@ class CropViewModel @Inject constructor(
                 small
             }
         }
+    }
+
+    /** 全部影调网格缩略图渲染（360px 长边并按 profileId+strength 缓存）。 */
+    suspend fun loadLutThumbnail(
+        profile: com.galleryai.composition.engine.lut.LutProfile,
+        startStrength: Float,
+    ): Bitmap? {
+        val base = lutThumbBase ?: return null
+        val amount = startStrength.coerceIn(0f, profile.maxStrength)
+        val key = profile.id to amount
+        lutThumbCache.get(key)?.let { return it }
+        val lut = lutAssets.get(profile) ?: return null
+        val rendered = withContext(lutThumbDispatcher) {
+            runCatching {
+                com.galleryai.composition.engine.lut.LutApply.applyToBitmap(base, lut, amount)
+            }.getOrNull()
+        } ?: return null
+        if (lutThumbBase !== base) return null
+        lutThumbCache.put(key, rendered)
+        return rendered
     }
 
     /** 导出前应用选中的 LUT(S7)。t=0 或未选择时不触碰位图——位级一致约束。
@@ -402,6 +425,10 @@ class CropViewModel @Inject constructor(
             val full = withContext(Dispatchers.IO) { ImageUtils.loadBitmap(context, uri) }
             bitmap = full
             displayBase = full?.let { withContext(Dispatchers.Default) { downscale(it, 1024) } }
+            lutThumbBase = full?.let {
+                withContext(Dispatchers.Default) { downscale(it, 360).copy(Bitmap.Config.ARGB_8888, false) }
+            }
+            lutThumbCache.evictAll()
             displayBitmap = displayBase
             analysisBitmap = full?.let {
                 withContext(Dispatchers.Default) { downscale(it, 384) }

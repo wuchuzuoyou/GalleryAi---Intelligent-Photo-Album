@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.Color
  *    不需要改页面。
  */
 object FilmEngines {
-    enum class Body { X100VI, TYP240, M10R, M9, ARRI }
+    enum class Body { X100VI, TYP240, M10R, M9, X2D, FOTUFILM, ARRI, OPPO }
 
     interface Choice {
         val id: String
@@ -48,7 +48,7 @@ object FilmEngines {
         val supportsColorChrome: Boolean = true,
         val body: Body = Body.X100VI,
     ) : Choice {
-        override val displayName: String get() = "$brand $model"
+        override val displayName: String get() = "$brand ${model}显影"
         /** 角标第一行（全大写，宽字距）。 */
         val badgeTitle: String get() = "${brand.uppercase()} ${model.uppercase()}"
     }
@@ -232,7 +232,76 @@ object FilmEngines {
         supportsDr200 = false, supportsColorChrome = false, body = Body.ARRI,
     )
 
-    val ALL: List<FilmEngine> = listOf(FUJI_X100VI, ARRI, LEICA_M240, LEICA_M10R, LEICA_M9)
+    /**
+     * OPPO Find X9 Ultra 大师模式（vc263 占位版）。
+     *
+     * 三套风格只对应 look 资产里的 LMT 槽位（x9u / x8u / x7u），管线本身是同一套：
+     * CCM 二维触发插值 → ProProc builtin gamma → BasicTone（LMT + SC + CWCM）→ HDR 变换。
+     * 渲染尚未接入，选到它会在页面上给出明确提示（见 [OppoEngine.notWiredMessage]）。
+     */
+    private val OPPO_LOOKS = listOf(
+        FilmLook("x9u", "大师 · X9U", LookGroup.STANDARD, "X9 Ultra 原生大师模式：肤色与高光的默认基准"),
+        FilmLook("x8u", "大师 · X8U", LookGroup.NEGATIVE, "X8 Ultra 的 LMT：更重的暗部与暖高光"),
+        FilmLook("x7u", "大师 · X7U", LookGroup.NEGATIVE, "X7 Ultra 的 LMT：低饱和、偏胶片的影调"),
+    )
+
+    private val X2D_LOOKS = listOf(
+        FilmLook("standard", "标准 · Standard", LookGroup.STANDARD, "Hasselblad Natural Colour Solution：准确均衡的自然色"),
+        FilmLook("saturated", "鲜艳 · Saturated", LookGroup.NEGATIVE, "适度提升色彩鲜艳度与通透感"),
+        FilmLook("extra_contrast", "高对比 · Extra Contrast", LookGroup.STANDARD, "增强画面反差与暗部层次"),
+        FilmLook("lighten", "柔和 · Lighten", LookGroup.NEGATIVE, "提亮暗部与中间调，高光过渡柔和"),
+        FilmLook("old_standard", "经典标准 · Old Standard", LookGroup.STANDARD, "早期 Phocus HNCS 标准风格曲线"),
+        FilmLook("reproduction", "真实还原 · Reproduction", LookGroup.STANDARD, "低对比线性基准风格，适合翻拍与精细后期"),
+    )
+
+    val HASSELBLAD_X2D = FilmEngine(
+        id = "hasselblad_x2d", brand = "Hasselblad", model = "X2D II 100C",
+        tagline = "HNCS 自然色彩解决方案 · 6 套风格", badgeLine = "HNCS",
+        accent = Color(0xFF455A64), looks = X2D_LOOKS,
+        supportsDr200 = false, supportsColorChrome = false, body = Body.X2D,
+    )
+
+    val OPPO_X9U = FilmEngine(
+        id = "oppo_x9u_master", brand = "OPPO", model = "大师模式",
+        tagline = "Find X9 Ultra · 3 套 LMT · 引导滤波高光压缩", badgeLine = "MASTER MODE",
+        accent = Color(0xFF1F6F4A), looks = OPPO_LOOKS,
+        supportsDr200 = false, supportsColorChrome = false, body = Body.OPPO,
+    )
+
+    private val FOTUFILM_LOOKS: List<FilmLook> = FotuCatalog.SPECS.map { s ->
+        val typeTag = when {
+            s.reflection -> "一次成像"
+            s.monochrome -> "黑白"
+            s.positive -> "反转片"
+            s.projected -> "电影负片"
+            else -> "彩色负片"
+        }
+        val pushHint = if (s.pushes.isEmpty()) "无迫冲" else "可迫冲 " + s.pushes.joinToString("/") {
+            fmt(it)
+        }
+        val prefix = if (s.group == typeTag || s.group.startsWith("$typeTag ")) s.group else "${s.group} · $typeTag"
+        FilmLook(
+            asset = s.id,
+            label = s.label,
+            group = when {
+                s.monochrome -> LookGroup.MONO
+                s.projected -> LookGroup.SPECIAL
+                s.positive -> LookGroup.POSITIVE
+                else -> LookGroup.NEGATIVE
+            },
+            hint = "$prefix · $pushHint",
+        )
+    }
+
+    val FOTUFILM = FilmEngine(
+        id = "fotufilm", brand = "FotuFilm", model = "物理胶片",
+        tagline = "44 支光谱物理胶卷 · 暗房印放 · 光晕与颗粒", badgeLine = "FOTUFILM",
+        accent = Color(0xFFD97706), looks = FOTUFILM_LOOKS,
+        supportsDr200 = false, supportsColorChrome = false, body = Body.FOTUFILM,
+    )
+
+    val ALL: List<FilmEngine> =
+        listOf(FUJI_X100VI, HASSELBLAD_X2D, FOTUFILM, ARRI, OPPO_X9U, LEICA_M240, LEICA_M10R, LEICA_M9)
 
     fun find(id: String?): FilmEngine? = ALL.firstOrNull { it.id == id }
 
@@ -250,12 +319,23 @@ object FilmEngines {
         params: FilmEngineParams,
     ): String {
         val sb = StringBuilder(look.label.uppercase())
-        if (params.engineId != FUJI_X100VI.id) {
+        val body = find(params.engineId)?.body
+        if (body == Body.M10R || body == Body.M9 || body == Body.TYP240) {
             if (params.monochrome) sb.append(" · 黑白")
             if (params.contrast != 0) sb.append(" · C").append(fmt(params.contrast.toFloat()))
             if (params.saturation != 0 && !params.monochrome) sb.append(" · S").append(fmt(params.saturation.toFloat()))
             return sb.toString()
         }
+        if (body == Body.FOTUFILM) {
+            val f = params.fotu
+            if (f.push != 0f) sb.append(" · ").append(if (f.push > 0f) "+${fmt(f.push)}" else fmt(f.push)).append("EV")
+            if (f.bleach > 0f) sb.append(" · 留银")
+            if (f.expiredYears > 0f) sb.append(" · 过期${f.expiredYears.toInt()}y")
+            if (f.medium == "negative") sb.append(" · 底片")
+            else if (f.medium == "digital-reference") sb.append(" · 数字直扫")
+            return sb.toString()
+        }
+        if (body != Body.X100VI) return sb.toString()
         if (params.dr == 200) sb.append(" · DR200")
         if (params.highlight != 0f) sb.append(" · H").append(fmt(params.highlight))
         if (params.shadow != 0f) sb.append(" S").append(fmt(params.shadow))

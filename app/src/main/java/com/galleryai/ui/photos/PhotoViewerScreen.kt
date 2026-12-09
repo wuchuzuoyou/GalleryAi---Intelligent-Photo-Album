@@ -85,6 +85,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.galleryai.composition.ui.lut.rememberSheetUpwardOverscrollBlocker
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -95,11 +97,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.galleryai.data.MediaType
+import com.galleryai.ui.components.AppleGlassCircleButton
+import com.galleryai.ui.components.AppleGroupedCard
 import com.galleryai.ui.components.FilmStripIcon
 import com.galleryai.ui.components.RawBadgePill
 import com.galleryai.ui.components.RawKind
+import com.galleryai.ui.components.appleGlassModifier
 import com.galleryai.ui.components.formatDuration
 import com.galleryai.ui.components.rememberRawKind
+import com.galleryai.ui.theme.AppleTheme
 import com.galleryai.data.MediaStoreScanner.MediaItem
 import com.galleryai.ui.animation.LeicaMomentInterpolators
 import com.galleryai.ui.animation.SharedKeys
@@ -107,7 +113,6 @@ import com.galleryai.ui.animation.gallerySharedElement
 import com.galleryai.util.Dates
 import androidx.compose.animation.togetherWith
 import com.galleryai.viewmodel.DcpViewModel
-import com.galleryai.viewmodel.HncsViewerViewModel
 import com.galleryai.viewmodel.LibraryViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -234,8 +239,10 @@ fun PhotoViewerScreen(
     // DCP 相机外观面板(2026-11-25):底部面板,与 LUT 面板同机制——打开时强制 SDR,
     // 避免 HDR 亮度映射干扰 profile 效果与原图对照
     var showDcpSheet by remember { mutableStateOf(false) }
-    // 胶片显影全屏叠层，同 M3 一样需要压住 HDR 硬件层。
-    var filmRequest by remember { mutableStateOf<FilmWorkspaceRequest?>(null) }
+    // 胶片显影全屏叠层，同 M3 一样需要压住 HDR 硬件层（使用 rememberSaveable 避免权限弹窗/配置重建丢失编辑态）。
+    var filmRequest by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = FilmWorkspaceRequest.Saver) {
+        mutableStateOf(null)
+    }
     val showFilmSheet = filmRequest != null
     // uri → 是否带 gainmap(Ultra HDR);ZoomableImage 解码成功后回报
     val hdrPages = remember { mutableStateMapOf<String, Boolean>() }
@@ -294,8 +301,6 @@ fun PhotoViewerScreen(
 
     // ---- LUT 影调推荐(底部快速调色面板) ----
     val lutVm: com.galleryai.viewmodel.ViewerLutViewModel = hiltViewModel()
-    // ---- HNCS 原子级处理(仅 RAW/UltraRAW DNG 显示入口) ----
-    val hncsVm: HncsViewerViewModel = hiltViewModel()
     // ---- DCP 相机外观(2026-11-25:Adobe Standard profile 外观层) ----
     val dcpVm: DcpViewModel = hiltViewModel()
     // ---- 徕卡一瞬 M3 二次处理(2026-10-01,官方徕卡一瞬照片入口) ----
@@ -305,9 +310,10 @@ fun PhotoViewerScreen(
     val currentRawKind = current?.let {
         rememberRawKind(it.uri, it.displayName, it.mediaType)
     } ?: RawKind.NONE
-    val canOpenFilm = currentRawKind != RawKind.NONE && !hncsVm.processing
-    val jtlAvailable = remember(context) { com.galleryai.jtl.JcamRuntime.available(context) }
-    val canOpenJtl = jtlAvailable && !hncsVm.processing && current?.mediaType == MediaType.IMAGE &&
+    val enableFilm = com.galleryai.BuildConfig.ENABLE_FILM
+    val canOpenFilm = enableFilm && currentRawKind != RawKind.NONE
+    val jtlAvailable = remember(context) { enableFilm && com.galleryai.jtl.JcamRuntime.available(context) }
+    val canOpenJtl = enableFilm && jtlAvailable && current?.mediaType == MediaType.IMAGE &&
         com.galleryai.jtl.JcamRuntime.supports(current.displayName)
     val engineOrder = remember(context) { FilmEngineOrder(context) }
     fun openFilm(
@@ -326,47 +332,30 @@ fun PhotoViewerScreen(
         if (engine is FilmEngines.FilmEngine) filmVm.open(uri, restore, initialEngineId = engine.id)
         filmRequest = FilmWorkspaceRequest(uri, name, engine.id, native, jtl, jtlRestore)
     }
-    // RAW 相机风格面板(2026-09-28 多品牌扩容:17 套 look 选择+处理)
-    var showHncsSheet by remember { mutableStateOf(false) }
-    // (showLutSheet 已在 HDR 判定之前声明——面板打开要强制 SDR)
-    // 面板打开时:系统返回/侧滑手势先关面板,不退出照片
-    // (后注册且 enabled 的 BackHandler 优先于上方 closeViewer 拦截)
     BackHandler(enabled = showLutSheet) { showLutSheet = false }
-    BackHandler(enabled = showHncsSheet) { showHncsSheet = false }
     BackHandler(enabled = showM3Sheet) { showM3Sheet = false }
     BackHandler(enabled = showDcpSheet) {
         showDcpSheet = false
         dcpVm.clearPreview()
     }
     BackHandler(enabled = showFilmSheet) { filmRequest = null }
-    // 翻页即清选择与主图预览(分析结果按 uri 缓存在 VM,重开面板同图免重算)
-    LaunchedEffect(current?.uri) {
-        android.util.Log.i("M3Sheet", "LaunchedEffect(uri=${current?.uri}) -> reset+hide")
+    LaunchedEffect(anchoredUri) {
+        android.util.Log.i("M3Sheet", "LaunchedEffect(anchoredUri=$anchoredUri) -> reset+hide")
         lutVm.resetView()
-        hncsVm.reset()
         m3Vm.reset()
         dcpVm.reset()
-        filmVm.reset()
-        showHncsSheet = false
         showM3Sheet = false
         showDcpSheet = false
-        filmRequest = null
+        if (filmRequest?.uri?.toString() != anchoredUri) {
+            filmVm.reset()
+            filmRequest = null
+        }
     }
-    // 面板打开时照片自适应上移。影调面板:上移量 = min(面板高×0.30, 屏高×0.11)——
-    // 机型自适应(按比例)。真机两轮回调:0.55/0.25 过多顶入顶栏,0.40/0.15 仍偏多;
-    // 收敛到 0.30/0.11,配合 pager 0.94 轻缩放,顶部远离顶栏、底部不过分悬空。
-    // HNCS 相机风格面板(2026-09-28 布局反馈×2):两段式(tab+卡片)实际约 0.2 屏高,
-    // 固定 0.11 不够会压住照片 → 让位量跟随面板实测高度;0.85 时竖图顶端顶入状态栏
-    // (真机截图 20:11)→ 收到 0.70,竖图顶端留在日期栏下方,0.30 屏高兜底。
     val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     val lutPanelMaxH = (screenHeightDp * LUT_PANEL_MAX_FRACTION).dp
-    val hncsPanelMaxH = (screenHeightDp * HNCS_PANEL_MAX_FRACTION).dp
     val dcpPanelMaxH = (screenHeightDp * DCP_PANEL_MAX_FRACTION).dp
-    var hncsPanelHdp by androidx.compose.runtime.mutableFloatStateOf(0f)
     val lutLiftTargetDp = when {
         showDcpSheet -> minOf(dcpPanelMaxH.value * 0.30f, screenHeightDp * 0.10f).dp
-        showHncsSheet && hncsPanelHdp > 0f ->
-            (hncsPanelHdp * 0.70f).coerceAtMost(screenHeightDp * 0.30f).dp
         showLutSheet -> minOf(lutPanelMaxH.value * 0.30f, screenHeightDp * 0.11f).dp
         else -> 0.dp
     }
@@ -376,6 +365,14 @@ fun PhotoViewerScreen(
             dampingRatio = 0.85f, stiffness = 380f,
         ),
         label = "lutLift",
+    )
+    // 平时保持 1f 贴边全幅显示，仅在底部调色面板打开时轻微退让收缩
+    val pagerScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (lutLiftTargetDp > 0.dp) 0.94f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 0.85f, stiffness = 380f,
+        ),
+        label = "pagerScale",
     )
 
     // 系统回收站弹窗在途标志:重复发起会叠出第二个系统确认框
@@ -484,8 +481,8 @@ fun PhotoViewerScreen(
                     // 顶部远离顶栏不遮挡、底部贴近面板不留大空白
                     .graphicsLayer {
                         translationY = -lutLift.toPx()
-                        scaleX = 0.94f
-                        scaleY = 0.94f
+                        scaleX = pagerScale
+                        scaleY = pagerScale
                     },
                 pageSpacing = 8.dp,
                 key = { items[it].uri },
@@ -550,13 +547,9 @@ fun PhotoViewerScreen(
                                 else zoomedPhotos.remove(item.uri)
                             },
                             model = item.uri,
-                            // HNCS 处理结果优先走覆盖层(与 LUT 预览同机制,零重载);
-                            // 两者各自的「对比」都会把覆盖层置 null → 显示原图。
                             previewBitmap = when {
                                 dcpVm.comparing -> null
                                 dcpVm.preview != null -> dcpVm.preview
-                                hncsVm.comparing -> null
-                                hncsVm.preview != null -> hncsVm.preview
                                 lutVm.comparing -> null
                                 else -> lutVm.preview
                             },
@@ -625,41 +618,45 @@ fun PhotoViewerScreen(
             ) { -it },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            val viewerSurface = MaterialTheme.colorScheme.surface
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 下拉关闭时随进度淡出(读 state 的绘制期 lambda,零重组)
-                    .graphicsLayer { alpha = 1f - dragCloseProgress },
-            ) {
+            val apple = AppleTheme.colors
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    // 显式关闭 shadow/highlight/innerShadow:避免 HDR SDR-dimming 下
-                    // Highlight.Default 变成刺眼白线、Shadow.Default 产生上方灰带
-                    .drawBackdrop(
-                        backdrop = viewerBackdrop,
-                        shape = { RectangleShape },
-                        effects = { blur(14.dp.toPx()) },
-                        highlight = null,
-                        shadow = null,
-                        innerShadow = null,
-                        onDrawSurface = { drawRect(viewerSurface.copy(alpha = 0.88f)) },
-                    )
+                    .graphicsLayer { alpha = 1f - dragCloseProgress }
                     .statusBarsPadding()
-                    .padding(vertical = 2.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                MiuixIconButton(onClick = ::closeViewer) {
+                AppleGlassCircleButton(
+                    onClick = ::closeViewer,
+                    backdrop = viewerBackdrop,
+                    visualSize = 40.dp,
+                ) {
                     Icon(
                         MiBack,
                         contentDescription = "返回",
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = apple.label,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                Column(Modifier.weight(1f)) {
-                    // 顶栏标题:翻页时日期标签按翻页方向滑出/滑入
-                    // (传奇一瞬 smootherstep 家族:进入 Open 曲线、退出 Close 曲线)
+
+                // 中央悬浮液态玻璃日期胶囊（单行展示，高度与左右 40dp 玻璃按钮一致）
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 10.dp)
+                        .height(40.dp)
+                        .then(
+                            appleGlassModifier(
+                                backdrop = viewerBackdrop,
+                                shape = Capsule(),
+                                shadowRadius = 8.dp,
+                            ),
+                        )
+                        .padding(horizontal = 14.dp),
+                ) {
                     val prevPage = remember { androidx.compose.runtime.mutableIntStateOf(pagerState.currentPage) }
                     val titleForward = pagerState.currentPage >= prevPage.intValue
                     LaunchedEffect(pagerState.currentPage) { prevPage.intValue = pagerState.currentPage }
@@ -690,46 +687,66 @@ fun PhotoViewerScreen(
                         label = "viewerTitle",
                     ) { titleUri ->
                         val titleItem = titleUri?.let { u -> items.firstOrNull { it.uri == u } }
-                        Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                        ) {
                             if (titleItem != null) {
                                 Text(
                                     text = Dates.viewerDateLabel(titleItem.sortTs),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    color = apple.label,
+                                    fontSize = 13.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 Text(
                                     text = Dates.viewerTimeLabel(titleItem.sortTs),
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = apple.secondaryLabel,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
-                                // RAW/UltraRAW 标识(2026-09-28,用户需求):时间下方,LEICA 一瞬式胶囊,
-                                // 随顶栏 chrome 显隐;UltraRAW 框内两行 ULTRA/RAW、普通 RAW 框内一行。
-                                val rawKind = rememberRawKind(titleItem.uri, titleItem.displayName, titleItem.mediaType)
-                                if (rawKind != RawKind.NONE) {
-                                    RawBadgePill(
-                                        kind = rawKind,
-                                        onSurface = true,
-                                        large = true,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
                             }
                         }
                     }
                 }
-            }
-            // 用 12dp 柔和渐隐替代 0.5dp 硬线:HDR 模式下无白线与阶跃感
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(12.dp)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            0f to viewerSurface.copy(alpha = 0.22f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
+
+                // 右侧快捷玻璃操作组：一键收藏 + 照片信息
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    if (current != null && current.mediaType == MediaType.IMAGE) {
+                        val isFav = current.uri.toString() in favoriteIds
+                        AppleGlassCircleButton(
+                            onClick = { viewModel.toggleFavorite(current) },
+                            backdrop = viewerBackdrop,
+                            visualSize = 40.dp,
+                        ) {
+                            Icon(
+                                imageVector = if (isFav) MiHeartFill else MiHeart,
+                                contentDescription = if (isFav) "取消收藏" else "收藏",
+                                tint = if (isFav) apple.red else apple.label,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    AppleGlassCircleButton(
+                        onClick = { showInfo = true },
+                        backdrop = viewerBackdrop,
+                        visualSize = 40.dp,
+                    ) {
+                        Icon(
+                            imageVector = MiInfo,
+                            contentDescription = "详细信息",
+                            tint = apple.label,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -739,7 +756,7 @@ fun PhotoViewerScreen(
             // 动作钮,alpha = smoothstep(局部进度)、上浮 8dp×(1-α),级联步进 0.035;
             // 进度条自身仍走顶/底栏同款滑动,子钮在滑动之上再错峰,层次更灵动。
             val barReveal = remember { androidx.compose.animation.core.Animatable(0f) }
-            val barShown = chromeVisible && !showLutSheet && !showDcpSheet && !showHncsSheet
+            val barShown = chromeVisible && !showLutSheet && !showDcpSheet
             LaunchedEffect(barShown, chromeInMs, chromeOutMs) {
                 if (barShown) {
                     barReveal.animateTo(
@@ -768,72 +785,79 @@ fun PhotoViewerScreen(
                 ) { it },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                val barSurface = MaterialTheme.colorScheme.surface
-                val barOnSurface = MaterialTheme.colorScheme.onSurface
-                val barShape = Capsule()
-                Row(
+                // 外层承载下拉关闭整栏淡出，留出 ≥ shadowRadius 的外边距避免 offscreen 层裁切四周阴影；
+                // HDR 压暗只作用于前景动作钮，保持玻璃本体与四周阴影完整不发虚。
+                val hdrContentAlpha: () -> Float = {
+                    val ratio = if (hdrXdr) hdrVisibleRatio(pagerState, pageIsHdr) else 0f
+                    1f - 0.3f * ratio
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer { alpha = 1f - dragCloseProgress }
                         .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        // 同顶栏:HDR 在屏时压暗底栏,突出照片本身(下限 0.7),再乘下拉关闭淡出因子
-                        .graphicsLayer {
-                            val ratio =
-                                if (hdrXdr) hdrVisibleRatio(pagerState, pageIsHdr) else 0f
-                            alpha = (1f - 0.3f * ratio) * (1f - dragCloseProgress)
-                        }
-                        .dropShadow(
-                            shape = CircleShape,
-                            shadow = Shadow(radius = 8.dp, color = Color.Black, alpha = 0.055f),
-                        )
-                        .drawBackdrop(
-                            backdrop = viewerBackdrop,
-                            shape = { barShape },
-                            effects = {
-                                blur(14.dp.toPx())
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.16f) },
-                            shadow = null,
-                            innerShadow = null,
-                            onDrawSurface = { drawRect(barSurface.copy(alpha = 0.94f)) },
-                        )
-                        .border(0.5.dp, barOnSurface.copy(alpha = 0.06f), CircleShape)
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
                 ) {
-                    val onBar = MaterialTheme.colorScheme.onSurface
-                    if (current.mediaType == MediaType.IMAGE) {
-                        ViewerAction(
-                            MiMagic, "构图", MaterialTheme.colorScheme.primary,
-                            reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 0) },
-                        ) { onCompose(current.uri) }
-                        ViewerAction(
-                            MiLut, "影调", onBar,
-                            reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 1) },
-                        ) {
-                            lutVm.start(current.uri)
-                            dcpVm.clearPreview()
-                            showLutSheet = true
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                appleGlassModifier(
+                                    backdrop = viewerBackdrop,
+                                    shape = Capsule(),
+                                    blurDp = 18.dp,
+                                    shadowRadius = 14.dp,
+                                ),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+                    ) {
+                        val onBar = MaterialTheme.colorScheme.onSurface
+                        if (current.mediaType == MediaType.IMAGE) {
+                            ViewerAction(
+                                MiMagic, "构图", MaterialTheme.colorScheme.primary,
+                                reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 0) },
+                                dimAlpha = hdrContentAlpha,
+                            ) { onCompose(current.uri) }
+                            ViewerAction(
+                                MiLut, "影调", onBar,
+                                reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 1) },
+                                dimAlpha = hdrContentAlpha,
+                            ) {
+                                lutVm.start(current.uri)
+                                dcpVm.clearPreview()
+                                showLutSheet = true
+                            }
+                        } else {
+                            val isFavorite = current.uri.toString() in favoriteIds
+                            ViewerAction(
+                                MiShare, "分享", onBar,
+                                reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 0) },
+                                dimAlpha = hdrContentAlpha,
+                            ) { share(current) }
+                            ViewerAction(
+                                icon = if (isFavorite) MiHeartFill else MiHeart,
+                                label = if (isFavorite) "已收藏" else "收藏",
+                                tint = if (isFavorite) MaterialTheme.colorScheme.primary else onBar,
+                                reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 1) },
+                                dimAlpha = hdrContentAlpha,
+                            ) { viewModel.toggleFavorite(current) }
                         }
-                    } else {
-                        val isFavorite = current.uri.toString() in favoriteIds
                         ViewerAction(
-                            MiShare, "分享", onBar,
-                            reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 0) },
-                        ) { share(current) }
+                            MiEdit, "编辑", onBar,
+                            reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 2) },
+                            dimAlpha = hdrContentAlpha,
+                        ) {
+                            if (current.mediaType == MediaType.IMAGE) viewerMenu = ViewerMenu.EDIT
+                            else edit(current)
+                        }
                         ViewerAction(
-                            icon = if (isFavorite) MiHeartFill else MiHeart,
-                            label = if (isFavorite) "已收藏" else "收藏",
-                            tint = if (isFavorite) MaterialTheme.colorScheme.primary else onBar,
-                            reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 1) },
-                        ) { viewModel.toggleFavorite(current) }
-                    }
-                    ViewerAction(MiEdit, "编辑", onBar, reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 2) }) {
-                        if (current.mediaType == MediaType.IMAGE) viewerMenu = ViewerMenu.EDIT
-                        else edit(current)
-                    }
-                    ViewerAction(MiDots, "更多", onBar, reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 3) }) {
-                        viewerMenu = ViewerMenu.MORE
+                            MiDots, "更多", onBar,
+                            reveal = { LeicaMomentInterpolators.childAlpha(barReveal.value, 3) },
+                            dimAlpha = hdrContentAlpha,
+                        ) {
+                            viewerMenu = ViewerMenu.MORE
+                        }
                     }
                 }
             }
@@ -850,34 +874,10 @@ fun PhotoViewerScreen(
                             }
                         }
                         HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                        val canUseCameraStyle =
-                            com.galleryai.hncs.HncsSource.isSupported(current.displayName) &&
-                                com.galleryai.ui.settings.HncsPrefs.hncsEnabled(context)
                         MenuRow(MiDcp, "相机配置文件 · DCP") {
                             viewerMenu = null
                             dcpVm.start(current.uri)
                             showDcpSheet = true
-                        }
-                        if (canUseCameraStyle && !hncsVm.processing) {
-                            if (hncsVm.active) {
-                                MenuRow(MiCheck, "保存相机风格成片") {
-                                    viewerMenu = null
-                                    hncsVm.save { ok ->
-                                        val message = if (ok) "成片已保存到 Pictures/GalleryAI" else "保存失败"
-                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                MenuRow(MiTune, "恢复原图") {
-                                    viewerMenu = null
-                                    hncsVm.restore()
-                                }
-                            } else {
-                                MenuRow(MiTune, "品牌色彩风格 · HNCS") {
-                                    viewerMenu = null
-                                    dcpVm.clearPreview()
-                                    showHncsSheet = true
-                                }
-                            }
                         }
                         MenuRow(MiEdit, "用其他应用编辑") {
                             viewerMenu = null
@@ -964,61 +964,36 @@ fun PhotoViewerScreen(
             )
         }
 
-        // RAW 相机风格面板(多品牌 look 选择+处理,与影调面板同机制)
-        // 紧凑常驻:品牌 tab + look 卡片行,点选即处理不收起,连续预览连续切换(2026-09-28 连续预览反馈)
-        // ⚠️ 必须包 BottomCenter Box:Box 子项默认 TopStart,漏包会整面板贴顶叠状态栏
-        // (2026-09-28 两轮反馈真因,真机截图 20:17 取证)
-        Box(Modifier.align(Alignment.BottomCenter)) {
-            HncsBrandPanel(
-                vm = hncsVm,
-                show = showHncsSheet,
-                panelMaxHeight = hncsPanelMaxH,
-                currentUri = current?.uri,
-                displayName = current?.displayName ?: "",
-                onDismiss = { showHncsSheet = false },
-                onSave = {
-                    hncsVm.save { ok ->
-                        Toast.makeText(
-                            context,
-                            if (ok) "HNCS 成片已保存到 Pictures/GalleryAI" else "保存失败",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                },
-                onPanelHeightChanged = { hncsPanelHdp = it.value },
-            )
-        }
-
-        // 徕卡一瞬入口(2026-10-01):识别命中(XMP Legend.*)的照片,底栏上方
-        // 悬浮胶囊(仿小米相册「⬡ 徕卡一瞬」),点击进入 M3 二次处理页。
-        // 2026-11-08:bucketName 参与判定 → 旧版导出(Pictures/LeicaMoment)也能进。
+        // 徕卡一瞬入口(2026-10-01):识别命中(XMP Legend.*)的照片,底栏上方悬浮胶囊,点击进入 M3 二次处理页。
         val currentIsLeica = current?.let {
             com.galleryai.leica.rememberLeicaMoment(
                 it.uri, it.displayName, it.mediaType, it.bucketName,
             )
         } == true
-        val filmTag = current?.let {
-            com.galleryai.film.rememberFilmTag(it.uri, it.displayName, it.mediaType)
-        }
+        val filmTag = if (enableFilm) {
+            current?.let {
+                com.galleryai.film.rememberFilmTag(it.uri, it.displayName, it.mediaType)
+            }
+        } else null
         val showQuickActions = chromeVisible && !showLutSheet && !showDcpSheet &&
-            !showHncsSheet && !showComposition && !showFilmSheet && !showM3Sheet
+            !showComposition && !showFilmSheet && !showM3Sheet
         val quickActionBottom = 100.dp
-        val quickActionSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-        val quickActionInk = MaterialTheme.colorScheme.onSurface
-        if (currentIsLeica && showQuickActions && current.mediaType == MediaType.IMAGE && !hncsVm.processing) {
+        val quickActionInk = AppleTheme.colors.label
+        if (currentIsLeica && showQuickActions && current.mediaType == MediaType.IMAGE) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = quickActionBottom + if (canOpenFilm || filmTag != null) 46.dp else 0.dp)
-                    .dropShadow(
-                        shape = CircleShape,
-                        shadow = Shadow(radius = 12.dp, color = Color.Black, alpha = 0.16f),
+                    .then(
+                        appleGlassModifier(
+                            backdrop = viewerBackdrop,
+                            shape = CircleShape,
+                            shadowRadius = 10.dp,
+                        ),
                     )
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.92f))
-                    .border(0.7.dp, Color.Black.copy(alpha = 0.08f), CircleShape)
                     .clickable {
                         android.util.Log.i("M3Sheet", "pill clicked -> open(confirm page)")
                         m3Vm.open(current.uri, current.bucketName)
@@ -1030,7 +1005,7 @@ fun PhotoViewerScreen(
                 Spacer(Modifier.width(7.dp))
                 Text(
                     "徕卡一瞬",
-                    color = Color.Black.copy(alpha = 0.85f),
+                    color = quickActionInk,
                     fontSize = 14.sp,
                 )
             }
@@ -1046,13 +1021,14 @@ fun PhotoViewerScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = quickActionBottom)
-                    .dropShadow(
-                        shape = CircleShape,
-                        shadow = Shadow(radius = 12.dp, color = Color.Black, alpha = 0.16f),
+                    .then(
+                        appleGlassModifier(
+                            backdrop = viewerBackdrop,
+                            shape = CircleShape,
+                            shadowRadius = 10.dp,
+                        ),
                     )
                     .clip(CircleShape)
-                    .background(quickActionSurface)
-                    .border(0.7.dp, quickActionInk.copy(alpha = 0.10f), CircleShape)
                     .clickable(role = Role.Button, onClickLabel = "显影") {
                         openFilm(current.uri, current.displayName, canOpenFilm, canOpenJtl)
                     }
@@ -1081,7 +1057,7 @@ fun PhotoViewerScreen(
         // 胶片成片识别胶囊(2026-11-26):导出时写了元数据标记,这里认出来——
         // **不是烧在像素上的角标**,和徕卡一瞬同一套机制。点击回到原 RAW 继续调参。
         if (filmTag != null && showQuickActions &&
-            (currentRawKind == RawKind.NONE || filmTag.isJtl) && !hncsVm.processing
+            (currentRawKind == RawKind.NONE || filmTag.isJtl)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1089,13 +1065,14 @@ fun PhotoViewerScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = quickActionBottom)
-                    .dropShadow(
-                        shape = CircleShape,
-                        shadow = Shadow(radius = 12.dp, color = Color.Black, alpha = 0.16f),
+                    .then(
+                        appleGlassModifier(
+                            backdrop = viewerBackdrop,
+                            shape = CircleShape,
+                            shadowRadius = 10.dp,
+                        ),
                     )
                     .clip(CircleShape)
-                    .background(quickActionSurface)
-                    .border(0.7.dp, quickActionInk.copy(alpha = 0.10f), CircleShape)
                     .clickable(role = Role.Button, onClickLabel = "继续显影") {
                         val src = filmTag.source?.let { runCatching { Uri.parse(it) }.getOrNull() }
                         val sourceName = src?.let { original ->
@@ -1160,41 +1137,8 @@ fun PhotoViewerScreen(
             )
         }
 
-        filmRequest?.let { FilmWorkspace(filmVm, it, onClose = { filmRequest = null }) }
-
-        // HNCS 处理中指示条(解码+管线 1-2 分钟级,居中提示避免"点了没反应")
-        if (hncsVm.processing) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.align(Alignment.Center),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .background(androidx.compose.ui.graphics.Color(0x66, 0x00, 0x00, 0x00))
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                ) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        hncsVm.phase ?: "HNCS 处理中…",
-                        fontSize = 13.sp,
-                        color = androidx.compose.ui.graphics.Color.White,
-                    )
-                }
-            }
-        }
-        // HNCS 错误提示(处理失败时一次性 Toast)
-        LaunchedEffect(hncsVm.lastError) {
-            hncsVm.lastError?.let {
-                Toast.makeText(context, "HNCS 处理失败：$it", Toast.LENGTH_LONG).show()
-                hncsVm.clearError()
-            }
+        if (enableFilm) {
+            filmRequest?.let { FilmWorkspace(filmVm, it, onClose = { filmRequest = null }) }
         }
 
         if (showDeleteConfirm && current != null) {
@@ -1312,6 +1256,8 @@ private fun ViewerAction(
     tint: Color,
     /** 级联显现进度提供者(0..1,传奇一瞬 a.s9.e):绘制期读取,零重组。默认恒显。 */
     reveal: () -> Float = { 1f },
+    /** HDR 沉浸期前景压暗倍率(0..1):绘制期读取,避免包裹外层阴影导致 offscreen 裁切。 */
+    dimAlpha: () -> Float = { 1f },
     onClick: () -> Unit,
 ) {
     Column(
@@ -1319,7 +1265,7 @@ private fun ViewerAction(
         modifier = Modifier
             .graphicsLayer {
                 val a = reveal().coerceIn(0f, 1f)
-                alpha = a
+                alpha = a * dimAlpha().coerceIn(0f, 1f)
                 translationY = 8.dp.toPx() * (1f - a)
             }
             .widthIn(min = 60.dp)
@@ -1327,32 +1273,48 @@ private fun ViewerAction(
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(3.dp))
-        Text(label, color = tint, style = MaterialTheme.typography.labelSmall)
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(1.dp))
+        Text(
+            label,
+            color = tint,
+            style = MaterialTheme.typography.labelSmall.copy(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ViewerMenuSheet(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val apple = AppleTheme.colors
+    val blockUpwardSheetBounce = rememberSheetUpwardOverscrollBlocker()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = apple.groupedBackground,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+            text = title,
+            fontSize = 20.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            color = apple.label,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
         )
-        Column(
-            Modifier.fillMaxWidth()
-                .heightIn(max = 440.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp)
-                .padding(bottom = 12.dp),
-        ) { content() }
+        AppleGroupedCard(
+            modifier = Modifier.padding(bottom = 18.dp),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .nestedScroll(blockUpwardSheetBounce)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+            ) { content() }
+        }
     }
 }
 

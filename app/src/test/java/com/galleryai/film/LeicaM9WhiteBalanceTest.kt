@@ -38,16 +38,18 @@ class LeicaM9WhiteBalanceTest {
     }
 
     @Test
-    fun matchesAnyCamIterativeWhiteOnSameLinearSamples() {
+    fun matchesAnyCamSinglePassFixedSceneWhiteOnSameLinearSamples() {
         val look = LeicaM9Look.decode(assets.resolve(LeicaM9Look.ASSET).readBytes())
         val profile = DcpParser.parse(assets.resolve("dcp/xiaomi14u_wide.dcp").readBytes(), "wide")
+        val camMul = floatArrayOf(1.9f, 1.0f, 1.5f)
+        val expectSceneWhite = floatArrayOf(1.085304f, 1.0f, 1.178484f)
         val lightLevels = listOf(800, 1500, 2300)
         val expected = listOf(
-            LeicaM9WhiteBalance.Point(158, 290) to floatArrayOf(1.872460f, 1f, 0.803081f),
-            LeicaM9WhiteBalance.Point(210, 353) to floatArrayOf(1.216039f, 1f, 1.152353f),
-            LeicaM9WhiteBalance.Point(180, 270) to floatArrayOf(1.201100f, 1f, 0.783748f),
+            LeicaM9WhiteBalance.Point(158, 290),
+            LeicaM9WhiteBalance.Point(210, 353),
+            LeicaM9WhiteBalance.Point(180, 270),
         )
-        for ((variant, reference) in expected.withIndex()) {
+        for ((variant, expectedPoint) in expected.withIndex()) {
             val samples = ShortArray(19 * 29 * 2 * 4 * 4 * 3)
             var index = 0
             for (block in 0 until 19 * 29) {
@@ -58,9 +60,9 @@ class LeicaM9WhiteBalanceTest {
                     samples[index++] = (green * (61 + (block * 13 + variant * 17) % 115) / 100).toShort()
                 }
             }
-            val balance = look.solveAuto(profile, awb, samples, 0.75f + variant * 0.25f, lightLevels[variant]) { false }
-            assertEquals("variant=$variant", reference.first, balance.point)
-            assertArrayEquals("variant=$variant", reference.second, balance.white, 2e-4f)
+            val balance = look.solveAuto(profile, camMul, awb, samples, 0.75f + variant * 0.25f, lightLevels[variant]) { false }
+            assertEquals("variant=$variant", expectedPoint, balance.point)
+            assertArrayEquals("variant=$variant", expectSceneWhite, balance.white, 2e-4f)
         }
     }
 }

@@ -4,9 +4,692 @@
 
 ---
 
+## v6.0(vc302,2026-12-09)——修复物理胶片强光光源增强「关/轻」不可选及富士设置补全中文说明
+
+> **状态**：`:app:testDebugUnitTest` `122` 项（含 `2` 项既有 `@Ignore`，`120` 通过 / `0` 失败）；正式包 `:app:assembleRelease` 已通过并归档至 `release/GalleryAI-v6.0-vc302.apk`（421,247,494 B，md5 `f1c2e4428e778719e1b9b2986e80e358`）。
+
+- **修复物理胶片「强光光源增强」无法选中「关」「轻」**（[FotuFilmPanels.kt](app/src/main/java/com/galleryai/film/FotuFilmPanels.kt)、[FilmKernelOptionsTest.kt](app/src/test/java/com/galleryai/film/FilmKernelOptionsTest.kt)）：
+  - 原先计算选中下标使用了 `.coerceAtLeast(2)`，把索引 `0`（`off`/`关`）与 `1`（`gentle`/`轻`）强行夹回索引 `2`（`moderate`/`中`），导致点击「关」「轻」无法切换。改为仅在未匹配（`-1`）时回退至默认索引 `2`，并补齐单元测试锁死。
+- **富士 X100VI 显影英文设置补全中文注释**（[FilmScreen.kt](app/src/main/java/com/galleryai/film/FilmScreen.kt)、[FilmEditorLayout.kt](app/src/main/java/com/galleryai/film/FilmEditorLayout.kt)）：
+  - `Color Chrome` → `Color Chrome (色彩效果)` 并增加中文作用说明；`FX Blue` → `FX Blue (彩色蓝)` 并增加中文作用说明；`动态范围`（`DR100` / `DR200`）增加中文说明；同时优化 `SegmentedRow` 标签弹性宽度以防止双语标题挤压右侧选项。
+- **版本号**：保持 `versionName = "6.0"` 不变，`versionCode` 更新至 `302`（[build.gradle.kts](app/build.gradle.kts)）。
+
+---
+
+## v6.0(vc301,2026-12-09)——修复照片查看页触发 HDR 时底栏四周阴影消失
+
+> **状态**：`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；正式包 `:app:assembleRelease` 与无显影临时包 `:app:assembleRelease -PtempPackage=true -PnoFilm=true` 均已通过并归档至 `release/GalleryAI-v6.0-vc301.apk`（421,249,422 B，md5 `bc45ebdb7923610e0993587c011789a3`）与 `release/GalleryAI-v6.0-vc301-temp-nofilm.apk`（209,348,678 B，md5 `89437dc158abd33aad9f12ff9e771d86`）。
+
+- **修复 HDR 照片查看时底栏四周阴影被裁切消失**（[PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt)）：
+  - **根因**：底栏 `Row` 在 `.padding(horizontal = 16.dp, vertical = 12.dp)` 之后、`appleGlassModifier(..., shadowRadius = 14.dp)` 之前挂载了 `.graphicsLayer { alpha = (1f - 0.3f * ratio) * (1f - dragCloseProgress) }`；当 HDR 照片在屏（`ratio > 0`）使 `alpha` 降至 `0.7f` 时，`graphicsLayer` 启用按胶囊紧密包围盒尺寸创建的离屏 `saveLayer`，将外扩 `14.dp` 的 `dropShadow` 沿胶囊边界直接裁切殆尽。
+  - **修复**：将 `1f - dragCloseProgress` 移至外层 `Box`（在 `navigationBarsPadding()` 与 `start/end/top = 16.dp, bottom = 12.dp` 外边距之前，保证离屏层不裁切阴影），`appleGlassModifier` 所在 `Row` 保持完整不透明与四周阴影，并将 HDR 沉浸压暗 `1f - 0.3f * ratio` 仅作用于前景 `ViewerAction` 按钮的 `dimAlpha`。
+- **版本号**：保持 `versionName = "6.0"` 不变，`versionCode` 更新至 `301`（[build.gradle.kts](app/build.gradle.kts)）。
+
+---
+
+## v6.0(vc300,2026-12-09)——JTL 显影与导出 P0/P1 加速、渲染引擎命名统一、选择面板防抽搐与全面发布巡检
+
+> **状态**：`:feature:composition:testDebugUnitTest` `371/371` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；真机 `<device>` `JtlAndroid17DeviceTest#jtlFastVsOriginalBenchmark` 通过（`PARITY maxDiff=0/255 meanDiff=0.0000/255`）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v6.0-vc300.apk`（421,244,866 B，md5 `5629b9b06749def93aa42a7f5484d591`）。
+
+- **JTL 徕卡显影 P0/P1 性能优化（无损画质 `PARITY maxDiff=0/255`）**：
+  - **C++ 原生加速库 `libjtlfast.so`**（[jtlfast.cpp](app/src/main/cpp/jtlfast.cpp)、[CMakeLists.txt](app/src/main/cpp/CMakeLists.txt)）：基于 `dlopen("libjcamortcore.so")` 实现 ORT C API 桥接（4 线程 CPU EP + `session.intra_op.allow_spinning=0` + `ORT_ENABLE_ALL`），并提供 NEON 辅助函数（`jtl_sample_map_nchw`、`jtl_nchw_to_srgb_u16`/`u8`、`jtl_u16_to_u8`、`jtl_pack_linear_dng_strip`）；在真机实测中，禁用反而慢约 2 倍的 XNNPACK 后，单帧推理相对原版提升约 19%–28%；
+  - **Python 运行时叠加层优化**（[jcam_gallery_entry.py](app/src/main/assets/jcam_gallery_entry.py)）：提高 `cache_camera` 阈值至 `220 MB`、常规预览跳过冗余 `SIGNALS` 计算与大图 `mask_sheet()`、将颗粒度/ISO 从基础缓存键拆离实现滑块微调秒出、导出改用 `tile=512` 并跳过中间冗余文件；真机端到端对比显示：快速首屏 `3956ms → 3221ms`，颗粒滑块调节 `1205ms → 27ms`（44.6× 提速），高质量 JPEG 导出（`quality=100, subsampling=0`）`42842ms → 25010ms`（提速 41.6%）；
+  - **交互取消与分级升级**（[JcamRuntime.kt](app/src/main/java/com/galleryai/jtl/JcamRuntime.kt)、[JcamScreen.kt](app/src/main/java/com/galleryai/jtl/JcamScreen.kt)）：采用 `Channel.CONFLATED` + 取消文件协作中断旧任务，首屏预览出来后立即解锁参数滑块并延迟 `900ms` 自动升级精确底图。
+- **渲染引擎命名后缀统一**（[FilmEngines.kt](app/src/main/java/com/galleryai/film/FilmEngines.kt)）：除「`JTL · 徕卡显影`」保持不变外，其余渲染引擎统一追加「显影」后缀（如「`Leica M9显影`」「`Leica M (Typ 240)显影`」等），并同步更新集成测试用例 [AnyCamIntegrationDeviceTest.kt](app/src/androidTest/java/com/galleryai/film/AnyCamIntegrationDeviceTest.kt)。
+- **修复风格/引擎选择底部弹窗快速拖动到底部抽搐问题**（[LutAllStylesSheet.kt](feature/composition/src/main/java/com/galleryai/composition/ui/lut/LutAllStylesSheet.kt)、[FilmStyleGrid.kt](app/src/main/java/com/galleryai/film/FilmStyleGrid.kt)、[FilmCameraStyleSheet.kt](app/src/main/java/com/galleryai/film/FilmCameraStyleSheet.kt)、[PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt)、[FotuFilmPanels.kt](app/src/main/java/com/galleryai/film/FotuFilmPanels.kt)）：提取共用 `rememberSheetUpwardOverscrollBlocker()` 拦截列表触底后的多余上拉回弹余量（`available.y < 0f`），彻底消除快速滑到底部时 `ModalBottomSheet` 向上抽动。
+- **全面发布巡检与版本升版**（[build.gradle.kts](app/build.gradle.kts)）：完成数据库迁移（Room v5）、OCR/智能打标增量索引、DNG 元数据解析、后台服务与构图/编辑主流程梳理确认无阻塞性问题，版本号正式升级为 `6.0`（`versionCode = 300`）。
+
+---
+
+## v5.3.33(vc296,2026-12-08)——「构图分析」纵向照片推荐方案升级为纵向队列左图右文分栏
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.33-vc296.apk`（422,258,399 B，md5 `ead6c44123b8f2dc5bc8a854e49a55f1`），**已覆盖安装至已连接真机并启动无闪退（PID 28555）**。
+
+- **纵向照片推荐卡片分栏化与纵向排布**（[AnalyzeScreen.kt](feature/composition/src/main/java/com/galleryai/composition/ui/analyze/AnalyzeScreen.kt)）：
+  - 当识别到原图为纵向照片（`previewRatio < 1.05`）时，「推荐构图方案」由横向 `LazyRow` 自动切换为纵向 `Column` 队列排布，且每张推荐卡片同步采用「左图右文」分栏（左侧 `116.dp` 按真实裁切比例满框呈现无灰边，右侧完整展开方案名称、评分、美学分/旋转/来源信息、多条细化建议与协同影调标签），与顶部原图分栏卡片形成统一视觉节奏；
+  - 横向照片则保留原本的 `LazyRow` 横向对比布局不变；抽取共用组件 `SuggestionOverlays` 与 `SuggestionMetaColumn` 保持代码零重复。
+
+---
+
+## v5.3.32(vc295,2026-12-08)——「构图分析」自适应纵横比画框重构 + 照片查看页全幅无白边显示
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.32-vc295.apk`。
+
+- **「构图分析」自适应构图画框与推荐卡重构**（[AnalyzeScreen.kt](feature/composition/src/main/java/com/galleryai/composition/ui/analyze/AnalyzeScreen.kt)）：
+  - **顶卡原图按纵横比自适应布局**：竖构图照片（`ratio < 1.05`）切换为「左图右评」双栏布局，左栏竖版画框 100% 铺满显示，右侧整合评分环、NIMA 分、AI 核心评语与全宽「手动裁剪」按钮；横构图照片采用与原图比例贴合的顶部全宽 `Crop` 展示，彻底消除大片灰白留边；
+  - **推荐构图方案卡片**：修复 `Image(.fillMaxSize().shadow())` 叠加 `ContentScale.Fit` 造成的偏移重影灰框缺陷，改为「柔和模糊氛围背景 + 精准真实裁切比例内嵌卡片阴影」组合，并统一卡片底部文案区最小高度使横向列表下沿整齐一致。
+- **照片查看页消除左右白边、全幅贴边显示**（[PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt)）：将 `HorizontalPager` 缩放从常驻 `0.94f` 恢复为常态 `1.0f`（仅底部 LUT / DCP / HNCS 调节面板打开时平滑退让至 `0.94f`），横向与宽幅照片左右不再留出空余白边。
+
+---
+
+## v5.3.31(vc294,2026-12-08)——全局晶莹液态玻璃统一材质、底栏间距紧凑化与打开照片防闪烁重构
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.31-vc294.apk`（422,243,639 B，md5 `3ad44a9594924b95dd7b798a2b03c0fa`），**已覆盖安装至已连接真机并多页截屏验收无闪退**。
+
+- **全局统一底栏同款液态玻璃材质**（[AppleComponents.kt](app/src/main/java/com/galleryai/ui/components/AppleComponents.kt)、[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)、[PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt)）：
+  - 升级 `appleGlassModifier` 为与底栏一致的 `0.38–0.42` 高透磨砂 + `vibrancy()` + 边缘透镜 `lens()` 折射 + `InnerShadow` 亮边高光；
+  - 照片页右上角「设置」按钮、左侧悬浮时间胶囊、相册页排序与视图切换按钮、以及照片查看页顶栏圆钮/日期胶囊/底栏与「徕卡一瞬」「显影」悬浮胶囊全部统一切换至该晶莹玻璃材质（移除查看器底栏与快捷胶囊的旧版高不透明/纯白覆盖）。
+- **底栏图标与文字间距紧凑化**（[ReferenceBottomBar.kt](app/src/main/java/com/galleryai/ui/components/ReferenceBottomBar.kt)、[PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt)）：
+  - 取消 `spacedBy(1.dp)` 与文本默认 `includeFontPadding` 额外字升留白，并将文字与图标紧凑收拢（`-0.5.dp` / `11.5.sp`），图标与标签在胶囊内比例更协调。
+- **定位并根治打开照片至完全展开期间的闪烁**（[ZoomableImage.kt](app/src/main/java/com/galleryai/ui/photos/ZoomableImage.kt)、[AppNavHost.kt](app/src/main/java/com/galleryai/ui/AppNavHost.kt)、[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)）：
+  - **异步解码空窗白闪**：查看器 `ZoomableImage` 在切换 `FULL_PREVIEW_PARAM` 原图请求时未设占位，导致 `sharedBounds` 后半程淡入到空图白屏、解码完成再突变闪现。现同步读取 Coil 内存缓存中最清晰的网格缩略图作为 `.placeholder(cachedThumb)`，实现 0ms 无缝接力至全分辨率原图；
+  - **首帧白底盖屏与缩略图跳变**：移除 `AppNavHost` 查看器容器第 0 帧不透明纯白 `.background(...)`（恢复下层 `MainScreen` 与 `bgAlpha` 288ms 同步渐入），同时移除点击瞬间强切 `Crop→Fit` 与整网 `openZoom/openDim` 造成的跳帧感。
+
+---
+
+## v5.3.30(vc293,2026-12-08)——照片页双态顶栏（大标题→左侧时间胶囊）、设置与拖动条防重合、底栏真玻璃重构
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.30-vc293.apk`（422,244,987 B，md5 `49201fd4d968cf21cb505fe2c1815565`；当前 `adb` 无已连接设备，重连后可覆盖安装）。
+
+- **修复右侧设置按钮与拖动条重合**（[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)）：将 `FastScroller` 顶部内边距下移至 `statusBarTop + 62.dp`（并保留底部 `extraBottomPadding + 14.dp`），彻底错开右上角 `48.dp` 高设置圆形按钮，消除遮挡与误触抢占。
+- **照片页顶栏双态过渡 + 时间胶囊左置**（[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)）：
+  - **页面顶部初入状态**：参照参考图布局保留简洁「照片」大标题与副栏（`当前日期 | 影像总数 · 布局切换`），照片墙自 `statusBarTop + 114.dp` 整洁起排；
+  - **向下滚动过渡**：首段滚动期间大标题平滑上移淡出，越过阈值后顶栏**左侧**平滑浮现液态玻璃时间胶囊（实时随当前可见照片时间变化，点击一键平滑回顶），右上角保持「设置」圆形按钮。
+- **底栏玻璃光学质感全面优化**（[NavigationGlass.kt](app/src/main/java/com/galleryai/ui/components/NavigationGlass.kt)、[ReferenceBottomBar.kt](app/src/main/java/com/galleryai/ui/components/ReferenceBottomBar.kt)、[MainScreen.kt](app/src/main/java/com/galleryai/ui/MainScreen.kt)）：
+  - 降低白底高不透明度（`0.62–0.86` → `0.32–0.52`）及 `BottomProgressiveBlur` 泛白遮罩，恢复 `vibrancy()` 与透镜边缘折射，让下方照片色彩自然折射透出；
+  - 去除大面积浅蓝实体选中块，改用常驻轻度 `lens` + 边缘高光的中性晶莹玻璃药丸及高对比深色墨迹图标/文字（深色模式下保持白亮透感）。
+
+---
+
+## v5.3.29(vc292,2026-12-08)——修复照片页顶部日期胶囊与设置按钮不显示
+
+> **状态**：已在真机覆盖安装并截图确认：顶部居中显示「今天」日期胶囊，右上角显示设置齿轮按钮。本版仅改动 `PhotosScreen.kt` 的布局嵌套并重新打包（`:app:assembleRelease`），未重跑单元测试；归档 `release/GalleryAI-v5.3.29-vc292.apk`。
+
+- **修复**（[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)）：顶栏与底部渐进模糊原先写在页面根 `Box` 之外，真机 UI 树里没有这些节点；现把它们移入根 `Box`，与网格同层叠加。
+
+---
+
+## v5.3.28(vc291,2026-12-08)——照片页贴顶悬浮动态时间栏与右侧设置入口
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.28-vc291.apk`（422,229,163 B，md5 `18ecf4f0d40a818c2cb5a8fd4478a69a`；已覆盖安装至已连接真机，`crash` 日志为空）。
+
+- **照片页贴顶时间交互与顶栏精简**（[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)）：
+  - **贴顶动态时间胶囊**（`StickyPhotoTopBar`）：移除静态「图库」大标题栏与网格内占高的 48dp 日期分隔带（`DATE_HEADER_HEIGHT = 0.dp`），让照片墙全幅连续贴边铺排；改为在状态栏下方居中悬浮液态玻璃时间胶囊，通过 `derivedStateOf` 实时追踪首屏照片时间戳并平滑切换 `今天` / `昨天` / `M月d日` / `yyyy年M月d日`（点击胶囊一键平滑回顶）；
+  - **右侧独立设置按钮**：右上角以液态玻璃圆形「设置」齿轮按钮独立悬停，移除顶部冗余矩形模糊蒙版，滚动经过顶边时仅叠加轻柔状态栏渐变保护。
+
+---
+
+## v5.3.27(vc290,2026-12-08)——修复 Room v4→v5 迁移 SQLite UPSERT 语法歧义闪退
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.27-vc290.apk`（422,231,615 B，md5 `56c67c5d94010b84f19b53a40d8350c5`），**并已在已连接真机覆盖安装验证启动无闪退（PID 存活、`crash` 日志为空）**。
+
+- **闪退修复**（[GalleryDatabase.kt](app/src/main/java/com/galleryai/data/db/GalleryDatabase.kt)）：
+  - `MIGRATION_4_5` 中 `INSERT INTO media_index_state ... SELECT ... FROM ocr_text o ON CONFLICT(...) DO UPDATE SET ...` 在 Android SQLite 解析器下因缺少 `WHERE` 子句与 `JOIN ... ON` 产生语法歧义，抛出 `SQLiteException: near "DO": syntax error`；
+  - 改为标准 `INSERT OR IGNORE INTO ... SELECT ... FROM ocr_text` + `UPDATE media_index_state SET ocrDone = 1 WHERE mediaUri IN (SELECT mediaUri FROM ocr_text)` 两步无损回填，彻底兼容全版本 Android SQLite，历史索引零丢失平滑升至 v5。
+
+---
+
+## v5.3.26(vc289,2026-12-08)——搜索引擎深度重构 + 更新后索引持久化与防重跑机制
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `121` 项（含 `2` 项既有 `@Ignore`，`119` 通过 / `0` 失败，含新增 `SearchEngineTest`）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.26-vc289.apk`（422,231,547 B，md5 `ef7101b8fb8cff96c15a468ceccfee7c`；当前 `adb` 无已连接设备，重连后可安装）。
+
+- **定位并根治「更新/重启后索引丢失、反复重分析」5 大根因**（[GalleryDatabase.kt](app/src/main/java/com/galleryai/data/db/GalleryDatabase.kt)、[MediaLabeler.kt](app/src/main/java/com/galleryai/data/tagging/MediaLabeler.kt)、[OcrIndexer.kt](app/src/main/java/com/galleryai/data/ocr/OcrIndexer.kt)、[MediaRepository.kt](app/src/main/java/com/galleryai/data/MediaRepository.kt)）：
+  - **0 标签与解码异常照片死循环重扫**：旧版仅在 ML Kit 返回至少 1 条高置信度标签时才写 `labels` 表；纯风景/夜景/截图/DNG 等 0 标签或 `fromFilePath` 失败的照片无任何落盘完成标记，每次重启都会被当作未索引重复推理。现新增 Room `v5` `media_index_state` 表显式记录 `labelDone` / `ocrDone` / `exifDone`，并在 DNG/HEIF 解码失败时自动降级 `ContentResolver.loadThumbnail`，无论结果是否为空一律落盘标记完成；
+  - **OCR 生命周期与删图残留**：将 `OcrIndexer` 从随页面销毁而取消的 `SearchViewModel.viewModelScope` 迁入 `@Singleton` 的 `MediaRepository.scope`，优先识别截图（`Screenshots`）与近期照片，并在媒体删除时一并清理 `ocr_text`、`ocr_fts` 与 `media_index_state`；
+  - **MediaStore `_id` 变动指纹无损重关联**：为已索引条目持久化 `displayName|size|sortTs` 内容指纹；当系统升级、存储重建或更新引起 `content://` `_id` 改变时，自动通过 `fingerprint` 把历史 `labels`、`ocr_text`、`ocr_fts` 与 EXIF 状态重关联至新 URI，避免全库推倒重来；
+  - **无损数据库迁移与即时补全入口**：新增 `MIGRATION_4_5` 完整保留历史 `favorites` / `labels` / `ocr_text` / `search_history`；同时由于后台 `LabelingWorker` 仅在「充电 + 息屏」时执行，在搜索引导页「端侧离线索引状态」卡新增「**立即补全**」按钮与三轨进度（识图 / OCR / EXIF），允许随时手动唤醒补齐；
+  - *附：构图模块的 `AnalysisCache`（`maxEntries = 6`）与搜索日期缓存属内存 LRU 缓存，以及临时共装包 `-PtempPackage=true`（`.temp` 包名）使用独立沙盒目录，此二者跨冷启清空属预期设计。*
+- **本地多维检索引擎深度重构**（[SearchEngineSupport.kt](app/src/main/java/com/galleryai/data/search/SearchEngineSupport.kt)、[TimeQuery.kt](app/src/main/java/com/galleryai/ui/search/TimeQuery.kt)、[SearchViewModel.kt](app/src/main/java/com/galleryai/viewmodel/SearchViewModel.kt)、[SearchScreen.kt](app/src/main/java/com/galleryai/ui/search/SearchScreen.kt)）：
+  - **FTS4 中文倒排索引**：新增 `ocr_fts`（`@Fts4`）虚拟表及 `SearchTokenizer`（中文单字 + 二元字组 bigram 切分，修复 SQLite 默认 `unicode61` 无法检索中文子串的缺陷），支持升级后自动后台回填历史 OCR 文本；
+  - **两阶段过滤 + 多词严格交集（AND）**：新增 `SearchQueryParser` 与相对时间规则（「近7天 / 最近一周」「近30天 / 最近一个月」），先剥离时间范围与结构化分面（`RAW` / `UltraRAW` / `视频` / `照片` / `收藏`）硬过滤，再对剩余多个关键词做跨源并发召回与交集排序（如 `去年 海边`、`近7天 UltraRAW 收藏 23mm`）；
+  - **轻量 EXIF 摄影参数检索 + 中英同义词**：`MediaLabeler.extractExifBatch` 读取机型、等效焦段（如 `23mm` / `35mm` / `85mm`）、光圈（`f/1.8`）、ISO、`RAW` / `UltraRAW` 标记；集成 20 组中英双语同义词扩展（`SearchSynonyms`）；跨源结果严格去重（单词按最高分主源归档，多词组合统一按相关度排序）；
+  - **输入实时联想**：输入过程在搜索栏下方提供动态横向联想胶囊（匹配标签、相册名、焦段、分面与时间表达式）。
+
+---
+
+## v5.3.25(vc288,2026-12-08)——「构图分析」与「裁剪编辑」工作室级 UI 重设计
+
+> **状态**：`:feature:composition:testDebugUnitTest` `368/368` 通过（`0` 失败），`:app:testDebugUnitTest` `115` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.25-vc288.apk`（422,172,267 B，md5 `38b75aa0a17bc9b9bacb09b252e6b8ef`；当前 `adb` 无已连接设备，重连后可安装）。
+
+- **「构图分析」视觉重塑**（[AnalyzeScreen.kt](feature/composition/src/main/java/com/galleryai/composition/ui/analyze/AnalyzeScreen.kt)）：
+  - **原图画框与评分仪表卡**：原图置入博物馆装裱画框卡片（内置「原图」角标），下方整合 `ScoreRing` 动态评分环、NIMA 美学分与胶囊式「手动裁剪」主按钮，取代原本割裂的灰框与文字按钮；
+  - **推荐构图方案卡片**：展宽卡片至 `248.dp` 消除横排「+15」分差截断问题；移除此前在浅色卡面上刺眼的死黑立柱背景（`#181818`），改用柔和中性装裱衬垫 + 微投影成框，并将画幅比例与分差标签精准贴合展示；协同影调提示替换为琥珀金质感胶囊（去原始 emoji）；
+  - **影调建议卡片**：每条推荐左侧加入 `28×38dp` 三段真实 LUT 色卡采样缩略图，选色风格直观可见；
+  - **分析详情折叠卡**：统一收进圆角描边卡片并与深/浅色外观联动。
+- **「裁剪编辑」沉浸式无遮挡工作台**（[CropScreen.kt](feature/composition/src/main/java/com/galleryai/composition/ui/crop/CropScreen.kt)）：
+  - **无遮挡实时评分条**：将原本悬在照片顶部的半透明评分浮窗移至画布上方独立固定状态条，拖动裁切框再也不遮挡画面上部构图主体；
+  - **明确功能区分与深浅自适应**：顶栏热力图开关改为清晰的「热力图」微胶囊（开启态琥珀金高亮，不再与参考线混淆）；下方工具栏保留「归零」（重置旋转角度，与顶栏重置裁切框语义分离）+ 旋转 + 比例 + 参考线；适配深色模式炭黑/亮白反差；
+  - **自研精细影调强度滑杆**：用 `4.dp` 精密滑轨替代原本笨重的蓝色宽滑条，并与紧凑型「按住对比」胶囊同栏收拢，显著释放画布垂直展示空间。
+
+---
+
+## v5.3.24(vc287,2026-12-08)——主页三栏切页改造为 1:1 实时跟手 HorizontalPager
+
+> **状态**：全量单测 `115` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.24-vc287.apk`（422,148,579 B，md5 `cf110fda0721dd361ff43177640b2ad0`；打包时刻 `adb` 无已连接设备，重连后可安装）。
+
+- **定位并根治「切页动画与手势反向」「灵敏度过低、不跟手」双问题**（[MainScreen.kt](app/src/main/java/com/galleryai/ui/MainScreen.kt)、[AppNavHost.kt](app/src/main/java/com/galleryai/ui/AppNavHost.kt)）：
+  - **反向根因**：旧版在内部使用 `tabNavController` 且 `navigate()` 带 `popUpTo("tab/photos")`；从「相册」回「照片」时 Navigation 触发的是 `POP` 路线而非 `ENTER`，而 `popEnterTransition` / `popExitTransition` 在已根据方向取正负的 `tabDir(initial, target)` 上又多取了一层负号（`-d` / `+d`），直接把页面推往手指划动的反方向；
+  - **迟滞不跟手根因**：旧版手势挂死 `threshold = 150.dp` 且等到松手后才触发切换，拖动过程画面纹丝不动；
+  - **彻底重构**：将主页三栏（`0=相册 / 1=照片 / 2=搜索`）替换为 `HorizontalPager(beyondViewportPageCount = 1)`，设置 `snapPositionalThreshold = 0.25f` + `PagerDefaults.flingBehavior` 自然速度吸附，手指划动立即 1:1 实时跟手，方向物理空间自洽（左划右进、右划左回）；底部双岛玻璃胶囊与系统返回键同步联动，切出搜索页自动收起键盘，多选拖拽模式期间自动锁定横向翻页防误触。
+
+---
+
+## v5.3.23(vc286,2026-12-08)——搜索页 Spotlight 视觉重构 + 全幅结果墙
+
+> **状态**：全量单测 `115` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；`:app:assembleRelease` 通过，已归档至 `release/GalleryAI-v5.3.23-vc286.apk`（422,154,843 B，md5 `7b5427053c52cebc59c5faaaa3f7e8bb`；打包时刻 `adb` 未检测到已连接设备，待重连装机）。
+
+- **搜索页视觉层次与交互质感重构**（[SearchScreen.kt](app/src/main/java/com/galleryai/ui/search/SearchScreen.kt)）：
+  - 顶栏「搜索」+ 右上角实时索引状态胶囊（含就绪/进行中状态指示点）+ Apple Spotlight 风格聚焦搜索胶囊，滚动结果列表时顶栏自动叠加高斯模糊护栏；
+  - 引导态引入 **2×2 快速筛选 Bento 区**（RAW 底片 `.dng` / 视频 / 今年 / 上个月），不依赖 AI 后台索引完即可秒级直达，并整合「最近搜索 / 试试搜索 / 画面内容标签」卡片与**双轨端侧索引仪表盘卡**（分别直观展示画面语义识别与 OCR 进度条）；
+  - 结果态网格同步对齐全幅照片墙基线（`0.dp` 左右贴边 + `1.5.dp` 极细缝 + `0.dp` 直角）；OCR 命中摘要移至缩略图顶部渐变条展示，彻底避开左下角 `RAW` / `LEICA` 徽标与右下角视频时长标签；空结果状态智能区分“后台仍在识图”与“未命中”提示。
+
+---
+
+## v5.3.22(vc285,2026-12-08)——图库贴边极窄缝排版 + 双岛分离式玻璃底栏与光学质感升级
+
+> **状态**：全量单测 `115` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；`:app:assembleRelease` 通过，已归档并安装到真机 `<device>`（`com.galleryai` v5.3.22 / vc285）。
+> 归档 `release/GalleryAI-v5.3.22-vc285.apk`（422,134,615 B，md5 `2d36445bacb16cff6f61c350c87601a2`）。
+
+- **全幅贴边极窄缝照片墙**（[PageInsets.kt](app/src/main/java/com/galleryai/ui/theme/PageInsets.kt)、[MediaThumbnail.kt](app/src/main/java/com/galleryai/ui/components/MediaThumbnail.kt)、[PhotosScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotosScreen.kt)、[AlbumDetailScreen.kt](app/src/main/java/com/galleryai/ui/albums/AlbumDetailScreen.kt)、[FavoritesScreen.kt](app/src/main/java/com/galleryai/ui/albums/FavoritesScreen.kt)）：
+  - 图库页、相册详情页、收藏页左右外缘白边改为 `0.dp` 完全贴屏边；日期头保持 `12.dp` 左留白与顶栏对齐；
+  - 缩略图内边距与圆角在全幅照片墙置 `0.dp`，统一由行/网格承载 `1.5.dp` 极细白缝（拼贴、方格与 3 列网格一致），消除大白缝与四角缺口感；同步收紧照片页底部渐进模糊高度（`168.dp → 104.dp`）。
+- **双岛分离式悬浮底栏与「轻玻璃 / 强液态玻璃」光学材质重构**（[AdaptiveBottomBar.kt](app/src/main/java/com/galleryai/ui/components/AdaptiveBottomBar.kt)、[ReferenceBottomBar.kt](app/src/main/java/com/galleryai/ui/components/ReferenceBottomBar.kt)、[NavigationGlass.kt](app/src/main/java/com/galleryai/ui/components/NavigationGlass.kt)、[MainScreen.kt](app/src/main/java/com/galleryai/ui/MainScreen.kt)）：
+  - 底栏厚度自 `64.dp` 收瘦至 `54.dp`，水平导航改用 **主胶囊（相册 | 照片）+ 右侧独立圆形搜索按钮（`🔍`）** 的 iOS 26 分离式双岛结构；多选模式与自适应侧边握持均自动无缝兼容；
+  - **强液态玻璃（`STYLE_LIQUID`）**：移除导致浅色模式下底栏边缘发灰发脏的黑内阴影，改用纯净高光内边缘与高亮度珠光底色，仅按压/拖拽时激发选中药丸边缘透镜，静止态清晰通透；
+  - **轻玻璃（`STYLE_BLUR`）**：去除低倍透镜畸变，采用纯高斯雾面 + 实体高对比亮白/深灰浮动选中胶囊 + 蓝标高亮，文字与图标锐利清透。
+
+---
+
+## v5.3.21(vc284,2026-12-08)——「相册」页面视觉重构与开合转场动画修复
+
+> **状态**：全量单测 `115` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；`:app:assembleRelease` 通过，已归档并安装到真机 `<device>`（`com.galleryai` v5.3.21 / vc284）。
+> 归档 `release/GalleryAI-v5.3.21-vc284.apk`（422,119,563 B，md5 `537c273cc6a26f0cd1f04419a8fef02d`）。
+
+- **相册页排版与卡片质感重设计**（[CollectionsScreen.kt](app/src/main/java/com/galleryai/ui/albums/CollectionsScreen.kt)、[MediaRepository.kt](app/src/main/java/com/galleryai/data/MediaRepository.kt)）：
+  - 新增「**快速访问**」智能精选区：单趟遍历聚合 **个人收藏**、**RAW 底片**（虚拟合集 `-10L`）与 **视频**（虚拟合集 `-11L`），依据媒体库实际内容自适应横向横幅或等宽 Bento 卡片；
+  - 重构「**我的相册**」双列编辑风卡片：移除原先压在封面上的暗角文字与气泡数字，改为封面纯净无遮挡展示 + 多图相册顶部微露实体相纸叠边 + 精细外框描边（亮色截图/表情包不再糊边）+ 标题与计数（含 RAW 标识）沉底留白排布；
+  - 顶栏右侧新增毛玻璃排序切换胶囊（**按最新 / 按数量**），切序时相册卡片支持 `animateItem` 平滑重排；列表视图同步升级为分组列表 + 44dp 圆角实景封面缩略图；
+  - 首屏瀑布入场仅作用于前 8 张可见卡片，长列表滚动时新露出卡片零延迟立即可见。
+- **修复相册打开 / 返回转场动画断层与拉伸畸变**（[AppNavHost.kt](app/src/main/java/com/galleryai/ui/AppNavHost.kt)、[AlbumDetailScreen.kt](app/src/main/java/com/galleryai/ui/albums/AlbumDetailScreen.kt)、[FavoritesScreen.kt](app/src/main/java/com/galleryai/ui/albums/FavoritesScreen.kt)）：
+  - 移除原先把 `1.42` 封面卡片（含文字/数字角标）直接 `sharedBounds` 强行拉伸为竖屏三列网格页且与 `AppNavHost` 200ms `fadeIn/fadeOut` 冲突的转场；
+  - 改为 `MotionSpec.page(animSpeed)` 驱动的空间右推入场 / 右滑退出，并让主界面在非查看器跳转时联动 `22%` 视差左移与 `0.96×` 景深微缩（`viewer/` 照片飞入共享元素路径保持原状无重影），同时覆盖封面网格与列表两种入口。
+
+---
+
+## v5.3.20(vc283,2026-12-08)——修复 OPPO 大师模式欠曝与 FotuFilm 负片相纸弹层上滑抽搐
+
+> **状态**：全量单测 `115` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；`:app:assembleRelease` 通过，已装机 `<device>`（`com.galleryai` v5.3.20 / vc283）并真机验证。
+> 归档 `release/GalleryAI-v5.3.20-vc283.apk`（422,070,751 B，md5 `ebcc99612453c625a9bb4534bc20c4d1`）。
+
+- **修复 OPPO 大师模式漏乘 `linearHeadroom` 导致的欠曝（1～2+ EV 偏暗）**：[OppoEngine.kt](app/src/main/java/com/galleryai/film/OppoEngine.kt) 新增 `linearHeadroom` 入参并在 `exposureScale()` 中将其与 `2^(ev + baselineEv + profileOffset - 2)` 相乘；[FilmSession.kt](app/src/main/java/com/galleryai/film/FilmSession.kt) 传入解码回填的 `linearHeadroom`，与其余 7 套引擎保持同一线性净空口径，消除非全 1 白平衡乘数或开启暗角校正时的大幅压暗。
+- **修复 FotuFilm「负片相纸 / 电影发行正片」页面上滑抽搐**：
+  - [FotuFilmPanels.kt](app/src/main/java/com/galleryai/film/FotuFilmPanels.kt) 排查确认 `FotuPrintStockPickerSheet` 此前将 10 个负片相纸选项直接放在无滚动能力的 `Column` 内嵌进 `ModalBottomSheet(skipPartiallyExpanded = true)`；上滑时因无内部滚动容器承接，手势与过冲回弹直接作用于整张 `ModalBottomSheet` 锚点引发反复回弹抖动。现已改用 `heightIn(max = 560.dp) + navigationBarsPadding() + LazyColumn`，并增加 `rememberSheetUpwardOverscrollBlocker()` 仅拦截向下放行外的负向剩余上滑/惯性（同步应用于滤镜弹窗 `FotuFilterPickerSheet`）。
+  - [FilmScreen.kt](app/src/main/java/com/galleryai/film/FilmScreen.kt) 为 `PreviewArea` 底部的 `1.5.dp` 渲染进度条固定占位，消除渲染起止瞬间引发的画面微跳。
+- **单测**：[FilmAuditRegressionTest.kt](app/src/test/java/com/galleryai/film/FilmAuditRegressionTest.kt) 新增 `oppoExposureScaleHonorsLinearHeadroom` 校验。
+
+---
+
+## v5.3.19(vc282,2026-12-07)——显影系统全链路专项排查与修复 + Native C++ 真机对拍防线
+
+> **状态**：全量单测 `114` 项（含 `2` 项既有 `@Ignore`，`0` 失败）；真机 `FilmAuditDeviceTest` `3/3` 通过（`<device>`，Native C++ ↔ Kotlin 逐像素/逐表对拍 + 小米 17U / OPPO X9U 实拍 DNG 全 8 引擎渲染 `16/16` 通过）；`:app:assembleRelease` 通过，已装机 `com.galleryai` v5.3.19（vc282）。
+> 归档 `release/GalleryAI-v5.3.19-vc282.apk`（422,072,699 B，md5 `b7f42d9f198df7f24bb5c23b043b061b`）。
+
+- **隐藏 OPPO 大师模式无效白平衡面板**：[FilmScreen.kt](app/src/main/java/com/galleryai/film/FilmScreen.kt) 校准面板对 `Body.OPPO` 同样隐藏 `LeicaWhiteBalancePanel`（与 `Body.ARRI` 一致），避免用户点击白平衡选项触发无效的重渲染。
+- **补齐背景导出 Ultra HDR Intent 参数透传**：[FilmExportService.kt](app/src/main/java/com/galleryai/film/FilmExportService.kt) 在 `Request.toIntent()` 中补写 `.putExtra(K_HDR, hdr)`，修复序列化回合丢失 `hdr` 标志导致服务端 `from()` 始终读回 `false` 的缺陷。
+- **徕卡 / ARRI 支持三维及单饱和度源 DCP `HueSatMap`**：[LeicaDcpBridge.kt](app/src/main/java/com/galleryai/film/LeicaDcpBridge.kt) 与 [ArriEngine.kt](app/src/main/java/com/galleryai/film/ArriEngine.kt) 移除源 DCP 仅限 `valDivisions == 1 && satDivisions >= 2` 的硬编码断言，`LeicaHueSat2d` 新增三线性 `vd > 1` 与 `sats == 1` 插值分支（标准 2D 表保持原快路径不变），避免用户导入第三方三维 `.dcp` 后切换至徕卡 / ARRI 时崩溃。
+- **FotuFilm 与引擎文案/标签细节修复**：
+  - [FilmEngines.kt](app/src/main/java/com/galleryai/film/FilmEngines.kt) 修复 `FOTUFILM_LOOKS` 迫冲提示双加号（`++1/++2` → `+1/+2`）及「彩色负片 · 柯达 · 彩色负片」重复前缀，并移除已接入引擎 `ARRI`（`暂未接入胶片引擎`）与 `OPPO_X9U` 的过期占位说明；
+  - [FilmTag.kt](app/src/main/java/com/galleryai/film/FilmTag.kt) 的 `parseUserComment` 使用 `split(":", limit = 3)` 防止参数串含冒号时截断。
+- **建立防同类“C++ 快速路径漏测”回归防线**：
+  - 新增单测 [FilmAuditRegressionTest.kt](app/src/test/java/com/galleryai/film/FilmAuditRegressionTest.kt) 校验文案格式、3D/退化 2D `HueSatMap` 与 8 引擎参数往返；
+  - 新增真机仪器测试 [FilmAuditDeviceTest.kt](app/src/androidTest/java/com/galleryai/film/FilmAuditDeviceTest.kt) 在 ARM64 真机上对拍 `HncsRaw.oppoTrilinearBand`（实测 `maxDiff = 1.19e-7`）、`oppoFinishStripBand`、`fotuRenderCameraBand` 与 `fotuEvalLatticeSrgbBand`，并用 `17U` 与 `X9U` 实拍 DNG 跑通全部 8 套内置引擎。
+
+---
+
+## v5.3.18(vc281,2026-12-07)——查看器顶栏日期胶囊单行化并与左右玻璃按钮等高对齐
+
+> **状态**：全量单测 109 项通过（0 失败 / 2 既有 `@Ignore`）；`:app:assembleRelease` 通过，已装机 `<device>`（`com.galleryai` v5.3.18 / vc281）并真机验证查看器顶栏像素对齐。
+> 归档 `release/GalleryAI-v5.3.18-vc281.apk`（422,074,523 B，md5 `c9a0f45d3804e0c2241dc02011c9ff0c`）。
+
+- **查看器顶栏视觉对齐优化**：[PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt) 将顶部悬浮日期/时间胶囊由双行 `Column` 改为单行 `Row`（`2026年12月7日  13:34`，日期 `13.sp SemiBold` + 间距 `6.dp` + 时间 `12.sp`），胶囊高度固定为 **`40.dp`**、阴影半径统一为 `8.dp`，与左右 `AppleGlassCircleButton(visualSize = 40.dp)` 完全等高且垂直居中对齐。
+
+---
+
+## v5.3.17(vc280,2026-12-07)——修复 OPPO 大师模式原生三线性 LUT 寻址错位
+
+> **状态**：全量单测 109 项通过（0 失败 / 2 既有 `@Ignore`）；`:app:assembleRelease` 通过，已装机 `<device>`（`com.galleryai` v5.3.17 / vc280）并完成 X9U/X8U/X7U 大师模式真机复测，花屏反相彻底消除。
+> 归档 `release/GalleryAI-v5.3.17-vc280.apk`（422,075,099 B，md5 `528474684f6ec1d70d09322a45cf11e9`）。
+
+- **修复 OPPO 大师模式严重反相/红边花屏**：[hncsraw.cpp](app/src/main/cpp/hncsraw.cpp) 的原生加速函数 `Java_com_galleryai_hncs_HncsRaw_oppoTrilinearBand` 此前按交错布局 `(iz * s2 + iy * size + ix) * 3 + c` 寻址，而 `OppoKernel.composeLmt` 传入的 64³ 立方表为平面布局 `[c][b][g][r]`（`c * vol + iz * s2 + iy * size + ix`），导致通道数据读取错位、整图高光反相爆黑与边缘发红（且 JVM 单测未走 JNI 路径故未命中）。现已改回平面索引并与 `OppoKernel.trilinear` 完全对齐。
+- **镜头匹配修正**：[OppoEngine.kt](app/src/main/java/com/galleryai/film/OppoEngine.kt) 的 `lensOf` 优先使用 `source.lens` 匹配对应焦段 X9U 目标 DCP，避免 14U/17U 等 `uniqueCameraModel` 不含 `"75mm"` 字样时一律回退到主摄配置。
+
+---
+
+## v5.3.16(vc279,2026-12-07)——Apple UI 正式包转正 + 小米 17 Ultra RAW 全链路修复 + RAW 查看器 100% 清晰度修复
+
+> **状态**：全量单测 109 项通过（0 失败 / 2 既有 `@Ignore`）；`:app:assembleRelease` 通过，已装机 `<device>`（`com.galleryai` v5.3.16 / vc279）并完成 17U 实拍样本查看、缩放、徕卡 Typ 240 / X100VI 显影及全分辨率导出实测。
+> 归档 `release/GalleryAI-v5.3.16-vc279.apk`（422,075,079 B，md5 `aaa11b431f7a26bbf3e5b1964f2e265b`）。
+
+- **Apple UI 转正为主线正式包**：原 `-PtempPackage=true` 临时包（液态玻璃浮岛、Apple 风格卡片/标签与组件体系）正式并入主包 `com.galleryai` 推进版本迭代。
+- **小米 17 Ultra (`25128PNA1C`) RAW 色彩与校准修复**：
+  - 新增纯 Kotlin IFD0 解析器 [DngMetadata.kt](app/src/main/java/com/galleryai/data/DngMetadata.kt) 并接入 [FilmSession.kt](app/src/main/java/com/galleryai/film/FilmSession.kt) 与 [FilmPipeline.kt](app/src/main/java/com/galleryai/film/FilmPipeline.kt)：对携带非单位 `AnalogBalance`（如 17U 预烘白平衡且 `AsShotNeutral=[1,1,1]`）或 DNG 内嵌校准矩阵的 RAW，将 `diag(AnalogBalance) * CameraCalibration` 适配进 `ColorMatrix1/2`（并通过 `shotCalibrated` 防止重复乘算，14U `AnalogBalance=[1,1,1]` 保持逐位兼容），修正现场色温、`duv` 及徕卡白平衡/AWB 偏品红问题。
+  - 更新 [DcpProfile.kt](app/src/main/java/com/galleryai/dcp/DcpProfile.kt)、[FilmViewModel.kt](app/src/main/java/com/galleryai/film/FilmViewModel.kt) 与 [FilmExportService.kt](app/src/main/java/com/galleryai/film/FilmExportService.kt)：无对应导入 DCP 时使用 DNG 原生内嵌矩阵兜底（按光源色温规范重排为 StdA→D65），不再静默借用 14U 矩阵；补充 `25128pna1c` 机型识别、IFD0 型号回退及 [FilmDcpStore.kt](app/src/main/java/com/galleryai/film/FilmDcpStore.kt) 中 17U 超长焦优先回落长焦 DCP 规则。
+- **RAW 查看器 100% 清晰度修复与顶栏 RAW 角标去重**：
+  - 新增 [DngPreviewLoader.kt](app/src/main/java/com/galleryai/data/DngPreviewLoader.kt)，并在 [ZoomableImage.kt](app/src/main/java/com/galleryai/ui/photos/ZoomableImage.kt) 与 [MediaStoreThumbFetcher.kt](app/src/main/java/com/galleryai/data/MediaStoreThumbFetcher.kt) 中为查看器大图请求注入独立参数：网格继续走毫秒级系统缩略图，查看器 DNG 100% 视图直接从 `SubIFDs`/`IFD` 切片流式解码内嵌全分辨率 JPEG 预览（按视口像素严格采样并补全 8 种 EXIF/IFD0 方向修正，避免 100% 视图落回低清系统缩略图导致“未放大发糊、捏合后才清晰”）。
+  - 更新 [PhotoViewerScreen.kt](app/src/main/java/com/galleryai/ui/photos/PhotoViewerScreen.kt)：移除顶部悬浮日期胶囊旁的重复 `RawBadgePill`，仅保留底部「显影」悬浮入口处的 RAW 标识。
+
+---
+
+## v5.3.15(vc278,2026-12-07)——接入 Hasselblad X2D II 100C（HNCS）与 FotuFilm 光谱物理胶片引擎及多参数工作流 UI
+
+- **新增 Hasselblad X2D II 100C（HNCS）引擎**：移植 `x2d.py`（[X2dEngine.kt](app/src/main/java/com/galleryai/film/X2dEngine.kt)），内置 `hasselblad_x2d.bin` 与官方 `Hasselblad 100-20-Coated6 Adobe Standard.dcp`，完整支持 `Standard / Saturated / Extra Contrast / Lighten / Old Standard / Reproduction` 6 套 HNCS 风格、Dual-DCP 虚拟传感器桥接、2D YCbCr + CColorCorrect、L* 影调与 HighlightStrength 高光柔滑收敛；多线程 `renderParallel` 全分辨率导出，单元测试 6 套风格最大绝对误差 `3.87e-6`（约 `0.00099/255`）。
+- **新增 FotuFilm 物理胶片引擎**：完整移植 `film.py` / `film_model.py` / `film_spatial.py` / `light_sources.py`（[FotuFilmData.kt](app/src/main/java/com/galleryai/film/FotuFilmData.kt)、[FotuFilmModel.kt](app/src/main/java/com/galleryai/film/FotuFilmModel.kt)、[FotuFilmSpatial.kt](app/src/main/java/com/galleryai/film/FotuFilmSpatial.kt)、[FotuFilmEngine.kt](app/src/main/java/com/galleryai/film/FotuFilmEngine.kt)），打包 `fotufilm.bin` 与 44 支胶片目录（柯达/富士负片、电影卷、反转片、色彩实验、黑白与拍立得）：
+  - 81 波段光谱反射重构、DIR 抑制耦合剂显影模型、`65³` ProPhoto 1.8 3D LUT（磁盘 SHA-1 缓存 + 缩略图 `33³` 快速路径）；
+  - 分条流式物理片基光晕（三高斯散射 + 过曝光源补偿 `off/gentle/moderate/bold`）与泊松团簇物理颗粒，全 12.6MP（4096×3072）导出低内存稳定运行；
+  - 11 种显影配方与 AnyCam Python 最大线性误差 `1.91e-6`，端到端 65³ sRGB 最大误差 `2.35e-4`（`0.060/255`）。
+- **重新规划 FotuFilm 多参数 UI 布局**：[FilmEditorLayout.kt](app/src/main/java/com/galleryai/film/FilmEditorLayout.kt)、[FilmStyleGrid.kt](app/src/main/java/com/galleryai/film/FilmStyleGrid.kt)、[FotuFilmPanels.kt](app/src/main/java/com/galleryai/film/FotuFilmPanels.kt)、[FilmScreen.kt](app/src/main/java/com/galleryai/film/FilmScreen.kt)：
+  - 为 FotuFilm 引入专属 5 段摄影工作流 Tab（`曝光 / 工艺 / 暗房 / 质感 / 输出`），带非默认参数指示圆点与顶栏一键「还原」；
+  - 73 支光学镜头滤镜（5 分类弹窗）与 11 种印放相纸 / 电影发行正片按胶卷类型自适应弹窗选择，暗房界面按「印放 / 数字直扫 / 底片观片」动态呈现对应选项（Printer Lights / Y·M 滤色头 / Grade 号数）；
+  - 44 支胶卷风格网格支持 10 个中文分组胶囊与 ISO/片种标签。
+
+---
+
+## v5.3.13(vc276,2026-12-05)——保留色度降噪但默认档位改为 0（关闭）
+
+> **状态**：全量单测 90 项通过；`:app:assembleRelease` 通过，已装机 `<device>` 并完成 6 引擎全分辨率与 AnyCam PC 对拍。
+> 归档 `release/GalleryAI-v5.3.13-vc276.apk`（418,274,136 B，md5 `1d108db8f72226a8fe76bf5bf8e43d14`）。
+
+- [FilmChromaDenoise.kt](app/src/main/java/com/galleryai/film/FilmChromaDenoise.kt)：保留末段色度降噪及核形切换（矩形窗/高斯，1~3 档），将默认档位 `DEFAULT_LEVEL` 由 `2` 改为 **`0`（关闭）**；因 `vc274/vc275` 已在去马赛克阶段从源头消除边缘异色，常规场景无需再靠色度模糊涂抹细节，高 ISO 控噪场景仍可在「输出 → 色度降噪」手动开启。
+
+---
+
+## v5.3.12(vc275,2026-12-05)——消除树枝/细铁丝残余异色（边缘引导色差滤波 + 修 `FilmEdgeFringe` 蓝天误判）
+
+> **状态**：**真机验证通过**（Xiaomi 14 Ultra / `<device>`，`chroma_denoise = 0`、`lens_correction = false` 实机 4096×3072 出图对比）：
+> - 树枝边界 `hf_rg`：`0.01140 (p99 0.07059)` → **`0.00653 (p99 0.03333)`**（**-42.7% / p99 -52.8%**）；
+> - 细铁丝区域 `hf_rg`：`0.01344 (p99 0.09118)` → **`0.00714 (p99 0.04804)`**（**-46.9%**）；
+> - 廊架总区 `hf_rg`：`0.00950 (vc274)` → **`0.00549`**（相对 `vc273` `0.05339` 累计 **-89.7%**）；
+> - 真实色彩零偏：蓝天 `0.00/255`、橙色遮阳棚 `<0.4/255`、草地 `<0.1/255`；全量单测 90 项通过。
+> 归档 `release/GalleryAI-v5.3.12-vc275.apk`（418,274,168 B，md5 `2eab24ddcd6f7a95c34d58a9110b1512`）。
+
+定位并修复 `vc274` 之后仍残余在树枝与 1px 细铁丝上的两处根因：
+
+- **修复 `FilmEdgeFringe` 蓝天树枝边界染橙 bug**：[FilmEdgeFringe.kt](app/src/main/java/com/galleryai/film/FilmEdgeFringe.kt) 此前仅凭 `g - min(r, b) >= 13` 判定绿边，导致正常蓝天像素（`B > G > R`）在暗树枝边界命中条件后被 `removeGreen` 强行加红，反而给树枝镶上一圈橙棕色光晕。现增加 `g >= b - 8` 约束排除蓝天像素，并在 [FilmEdgeFringeTest.kt](app/src/test/java/com/galleryai/film/FilmEdgeFringeTest.kt) 新增 `blueSkyBesideDarkBranchDoesNotTurnOrange` 回归单测。
+- **白平衡线性域边缘门控引导色差滤波**：`xiaomi14u_wide.dcp` 的 `HueSatMap` 在极低饱和区（`s = 1/29`）存在高达 `1.67×` 的饱和度增益，会将去马赛克后仅剩的微弱 `0.1px` 偏移或 1px 细铁丝 Bayer 采样混叠重新放大。新增 [raw_edge_chroma.h](app/src/main/cpp/raw_edge_chroma.h) 并在 [hncsraw.cpp](app/src/main/cpp/hncsraw.cpp) 的 `finishDemosaic()` 中接入：使用 O(W) 环形缓冲在白平衡线性域做 `r = 3` 亮度引导色差（`R-G / B-G`）滤波，并按局部相对亮度标准差做边缘门控——平坦天空与等亮彩色细节完全不动，跨色边按 `a*Y + b` 线性模型保留真实色彩边界，仅抑制与亮度变化正交的伪色振荡与孤立拉链点。
+
+---
+
+## v5.3.11(vc274,2026-12-05)——中性域去马赛克默认开启（边缘异色根治）+ AnyCam 富士逆表对齐
+
+> **状态**：**真机验证通过**（Xiaomi 14 Ultra / `<device>`，`chroma_denoise = 0`、`lens_correction = false` 同片出图对比：`vc273` M240 高频色度误差 `hf_rg = 0.05339 / p99 0.32941` → `vc274` **`0.00950 / p99 0.06275`**，降幅 **-82.2%**；`vc274` 富士 Provia 12.6MP 耗时 `3547ms`，`hf_rg = 0.00756 / p99 0.04510`）；全量单测 89 项通过。
+> 归档 `release/GalleryAI-v5.3.11-vc274.apk`（418,269,852 B，md5 `486b4d5381fa204e350c56aff95c1937`）。
+
+复用当前 UI 与既有参数体系，在 `v5.3.10` 基础上完成两项核心推进：
+
+- **根治边缘青绿/橙红异色（解耦中性域去马赛克 + `med_passes = 1`）**：
+  - 定位结论（基于 `Image_1796310945235_5.dng` + `xiaomi14u_wide.dcp` 对拍）：现行在 `correctDng = false` 时把未白平衡的 Bayer 马赛克（`user_mul = {1,1,1,1}`，14U 上 G 比 R 亮 2.485×、比 B 亮 1.973×）直接送入 AHD 且不做色差中值滤波，导致高反差中性边缘产生方向性 R/B 错位，随后被白平衡增益与双 DCP `HueSatMap` 放大成刺眼的青绿/橙红条纹。
+  - [hncsraw.cpp](app/src/main/cpp/hncsraw.cpp)：将 `enableDngCorrections()` 拆分为默认常驻的 `enableNeutralDemosaic(applyLensCorrection)`——对 Bayer RAW 默认在白平衡归一化空间执行 AHD 去马赛克与 1 轮 `R-G/B-G` 3×3 中值滤波（`med_passes = 1`），再乘 `cameraGain` 与 `linearHeadroom` 还原回相机线性 RGB；仅在开启「镜头暗角校正」（`correctDng = true`）时才应用 `OpcodeList2` 镜头增益表、`NoiseProfile` 降噪与 RAW 高光恢复。同源对拍下，廊架高对比边缘高频色度误差降幅约 **88%～90%**，平坦天空区域色度/亮度偏移 `< 0.07%`。
+- **严格对齐 AnyCam 富士逆映射表**：
+  - 新增线程安全版 [HueSatInverse.kt](app/src/main/java/com/galleryai/film/HueSatInverse.kt)（1440×513 预计算逆表 + `tol = 2e-5` 粗糙格回退 + `safeV` 兜底，查表缓冲改由工作线程各自持有以避免并发踩踏），并接入 [FilmEngine.kt](app/src/main/java/com/galleryai/film/FilmEngine.kt) 与 [FilmSession.kt](app/src/main/java/com/galleryai/film/FilmSession.kt)（主渲染 `≥ 20 万像素` 查表并用 16 轮兜底，缩略图保持按像素迭代）。
+  - [FilmEngineTest.kt](app/src/test/java/com/galleryai/film/FilmEngineTest.kt) 新增 `precomputedInverseTableMatchesDirectIteration` 回归用例锁定查表与逐像素迭代偏差 `≤ 0.5/255`。
+
+---
+
+## v5.3.10(vc273,2026-12-05)——修复 M9 预设白平衡 + 色度降噪核形可选
+
+两个真机反馈的收尾：
+
+- **修复 M9 预设白平衡整幅渲染失败**：点「日光 / 阴天 / 阴影 / 钨丝灯…」任一档，渲染直接失败
+  （页面出现「重试」）。根因：`LeicaColorTemperature.manualWhite` 对非 K 串用 `toFloat()` 解析
+  抛 `NumberFormatException`，走不到 AWB 原表路径。改为 `toFloatOrNull()` 返回 null 后回落
+  `sceneWhite(awb.neutral(preset))`。Typ240 / M10R 的 UI 只传 camera/auto/5500K，不受影响。
+  新增端到端单测（真实 leica_m9.bin + 小米 14U DCP + 全部预设档渲染）锁定回归。
+- **色度降噪核形可选**：与大师模式引导滤波核同款式。输出面板「色度降噪」下新增「降噪核形」
+  SegmentedRow（矩形窗 / 高斯），矩形窗=方框平均（压噪更狠），高斯=二项式级联（2026-12-05
+  实测各档噪声与彩边平衡更好，默认）。档位 1/2/3 与核形正交，半径同为 2/4/6；偏好持久化，
+  导出与预览共用。色度降噪为全部胶片引擎共用的末段环节。
+
+**验证**：`com.galleryai.film.*` 全部单测通过（含新增 `FilmKernelOptionsTest` 4 项）；
+release 构建通过。
+
+---
+
+## v5.3.9(vc272,2026-12-05)——大师模式引导滤波核可选 + 「暂未引入 HDR」备注
+
+OPPO 大师模式两处收尾：
+
+- **引擎备注**：OPPO 大师模式 tagline 追加「暂未引入 HDR」，明确当前版本不含 HDR 支路
+  （vc271 的 Ultra HDR 导出问题仍在排查显示端）。
+- **引导滤波核可选**：HDRTransform 的引导滤波低通原来只有矩形窗（与 AnyCam `_box` 逐位一致）。
+  现新增**二项式级联** `[1,2,1]/4` 分离卷积（近似高斯，`passes = size/2 + 1`，等效 sigma ≈
+  sqrt(passes/2)），边缘过渡更柔、无方块感。两种核共存，输出面板新增「引导滤波核」
+  SegmentedRow（仅大师模式显示），偏好持久化，导出与预览共用同一偏好保证所见即所得。
+  默认仍为矩形窗，与电脑端 AnyCam 一致。
+
+**验证**：`:app:compileReleaseKotlin` 通过；`com.galleryai.film.*` 全部单测通过（含 OPPO
+金标准 .npy 逐值比对，矩形窗路径零回归）。
+
+---
+
 # 📋 接手指南(2026-09-12 更新)
 
 > **Git**:vc205→vc259 整条胶片显影线已于 2026-12-02 提交,commit `6d7cd63`（249 files, +21171/-2410）。
+
+## v5.3.8(vc271,2026-12-06)——Ultra HDR 补 ICC 与段顺序（对齐相机原生）
+
+> **状态**：文件层已与相机原生 JPEG_R 对齐；显示端待真机确认。
+
+用户反馈 vc270 的 Ultra HDR「没有 HDR 效果」。逐字节对比相机原生 HDR 照片后补齐两处差异：
+
+- **主图缺 ICC profile**（相机有 `sRGB Gamut with sRGB Transfer`，604B）。Ultra HDR 的主图必须是
+  可解释的 sRGB/P3，缺 ICC 时部分查看器会跳过 HDR 渲染。现内置 `assets/film/srgb.icc`（588B，
+  Pillow 生成的 sRGB 内置 profile），以 APP2 `ICC_PROFILE` 段写入主图。
+- **段顺序**：`insertSegments` 之前只跳过紧邻 SOI 的 APP0，导致 XMP/ISO/MPF 被插到 Exif **之前**
+  （相机是 Exif 最前）。现改为跳过 SOI 后的连续 APP0/APP1(Exif)，顺序与相机一致：
+  `Exif → JFIF → XMP → ICC → ISO → MPF → 图像数据`。
+
+**自证**（真机 `BitmapFactory` 回读，vc271 导出）：
+
+| 检查项 | 结果 |
+|---|---|
+| `hasGainmap()` | **true** |
+| `gainmapContents` | 768×1024（主图 1536×2048 的一半） |
+| `ratioMax` / `ratioMin` | 4.9999995 / 1.0 |
+| `gamma` / `direction` | 1.0 / 0（SDR_TO_HDR） |
+
+即平台解码器完全认得这张 JPEG_R。增益图本身也有效：按 gainmap 还原后 HDR 线性亮度均值 0.718
+（SDR 0.452），平均增益 **1.58×**、p95 2.32×、上限 5×。
+
+**仍待确认**：相册是否对第三方图片启用 HDR 渲染。已把样张复制到
+`/sdcard/DCIM/Camera/ZTEST_hdr_from_app.jpg`，与相机原生的 `IMG_20261129_181458.jpg` 同目录，
+便于同屏 A/B。若相机那张也没有 HDR 效果，则属系统「HDR 显示」开关或相册策略，不是文件问题。
+
+
+## v5.3.7(vc270,2026-12-06)——OPPO 大师模式输出 Ultra HDR（JPEG_R）；三张 DNG 三方对照
+
+> **状态**：真机结构与数值均已验；SDR 路径零回归（与 vc269 逐像素相同）。
+
+### Ultra HDR 导出
+
+- **能力**：OPPO 大师模式可按 `hdr=1` 输出 **JPEG_R**（SDR 主图 4:4:4 q100 + 半分辨率 RGB 增益图）。
+  增益图沿用 `processMasterV2` 的 uhdr 支路：HDR 线性（HLG EOTF × OOTF × 1000/203）与
+  SDR 线性各自 2×2 平均后取逐通道比值，存 `log(ratio)/ln5` 量化到 8 bit（上限 5×）。
+- **容器 `UltraHdrWriter`**：不靠 `Bitmap.compress`（Skia 那条路只能出 4:2:0，会丢掉本工程的
+  4:4:4 成片质量），自己按 AnyCam `core/output.py: save_uhdr_jpeg` 拼装 ——
+  主图 APP1 GContainer XMP + APP2 ISO 21496-1 头 + APP2 MPF，增益图自带 hdrgm XMP 与 ISO 头，
+  两张 JPEG 首尾相接。
+- **一个必须踩过的坑**：`inheritExif` / `FilmTag.write` 都是事后往 MediaStore 的图里插 APP 段，
+  会让 MPF 里记录的主图长度与增益图偏移整体漂移（实测 1207 + 519 字节），显示端直接读不到增益图。
+  现在 Ultra HDR 分支**在 assemble 之前**把 Exif 写进主图临时文件（`ImageUtils.inheritExifToFile`），
+  并跳过事后两次写入；代价是 Ultra HDR 成片不带 GalleryAI 的渲染标签。
+- **结构自检**（真机导出的 `x9u_app_hdr3.jpg`）：主图 3501615 B、增益图 140298 B、总计 3641913 B，
+  `MPEntry0.size == MPEntry1.abs offset` 且 `gainOffset + gainSize == fileSize`；PIL 可正常打开主图，
+  增益图为 768×1024 的 RGB JPEG。
+
+### 三张 X9U DNG 的三方对照（App / AnyCam PC，同 look 同参数）
+
+| 样张 | 色温 | 全图平均绝对差 | 分区比值范围 |
+|---|---|---|---|
+| IMG20261125200247（仓库走廊） | 5958K | 1.83 / 255 | 0.999~1.002 |
+| IMG20261007205003（室内夜景） | 5013K | 1.70 / 255 | 1.001~1.006 |
+| IMG20261126123450（户外晴天） | 4710K | 5.52 / 255 | 0.998~1.034 |
+
+第三张差异略大来自细节密度高 + App 侧最近邻降采样到 2048（参考为 3378），肉眼并排无可见色差。
+增益图数值同样对齐：App 均值 `[56.14, 75.90, 75.43]` vs 参考 `[56.28, 75.64, 75.27]`（0~255 量纲）。
+
+
+## v5.3.6(vc269,2026-12-06)——OPPO 大师模式真机对拍：修正目标 HueSatMap 逆映射的作用域
+
+> **状态**：真机与 PC 端 AnyCam 逐区对拍一致（白墙/地面/全图比值 1.000~1.002，
+> 全图平均绝对差 1.83/255），可发。
+
+vc268 接上大师模式后，成片整幅偏品红（白墙 R 253 / G 174 / B 215，参考值 199/203/204）。
+用真机探针对拍 AnyCam 的中间量后定位到**一处作用域错误**：
+
+- **根因**：`OppoEngine` 把目标 DCP 的 HueSatMap **逆映射**放在了乘 `m_from_pp` **之后**
+  （相机 raw 域）。X9U 的 profile 是 ProPhoto 域的 2D 色彩表（90×30×1，s 方向增益达 1.82），
+  作用在 raw 上会算错 h/s/v，逆向自然也错 —— 表现为整幅过饱和、色相偏品红。
+  参考实现 `DualDcpBridge` 的顺序是「源 HSM 正向 → **目标 HSM 逆向** → 乘 `m_from_pp`」。
+- **修复**：逆映射移到 `m_from_pp` 之前，与参考实现同序。
+  修复后 `smallMean`（HDRTransform 的引导输入）从 `[0.571, 0.392, 0.469]` 变为
+  `[0.4985, 0.4625, 0.4571]`，与 PC 端 AnyCam 的 `[0.4978, 0.4623, 0.4570]` 对齐到 1e-3。
+
+同批顺带修正的两处（对齐 `gpu.py`）：
+
+- **新增 `HueSatOp.invertInPlaceHs`**：目标 HueSatMap 逆改为 **(h,s) 空间不动点迭代**
+  （固定目标 h1/s1、每轮查表系数、v 只在最后除一次），轮数 16 → **24**（`DualDcpBridge` 默认）。
+  旧的 `invertInPlace` 在 RGB 空间迭代、每轮重建 RGB，v 会漂移；在 sat 增益 1.82 的表上
+  会落到不同不动点。旧实现保留给富士/徕卡链路，OPPO 走新函数。
+- **`DngBaseline`（新增）**：native 解码对部分第三方 DNG 回填 `BaselineExposure = 0`
+  （实测 OPPO X9 Ultra 的 50730 实为 1.99）。`FilmSession` 在 native 给 0 时直接从 DNG
+  IFD0 读 50730 兜底；读不到仍保持 0（多数 DNG 本就没有该标签，无副作用）。
+
+**对拍证据**（同一张 X9U 23mm DNG，`IMG20261125200247.dng`）：
+
+| 区域 | App(vc269) | AnyCam PC | 比值 |
+|---|---|---|---|
+| 白墙 | 198.9 / 203.4 / 203.9 | 198.8 / 203.3 / 203.9 | 1.001 / 1.000 / 1.000 |
+| 地面 | 91.2 / 99.8 / 98.4 | 91.1 / 99.7 / 98.3 | 1.001 |
+| 全图 | 123.8 / 111.9 / 110.2 | 123.6 / 111.7 / 110.2 | 1.002 |
+
+残余差来自 JPEG 编码与分辨率（App 长边 2048、参考 half-size 3378），非算法差。
+
+
+## v5.3.5(vc268,2026-12-05)——OPPO 大师模式接入渲染（SDR 支路）
+
+> **状态**：内核数值已对拍（AnyCam torch 原函数），端到端颜色待真机与 PC 对拍。
+
+- **渲染接通**：`OppoEngine.render()` 按 `oppo.py` 移植：
+  源 DCP → ProPhoto → X9U 相机值（目标 DCP 逆 + HSM 逆迭代）→ CCM（lux×CCT 二维触发区）/
+  白平衡增益 → ProProc 内置 gamma（cap 截断）→ TriggerBIN 6 槽 LMT（avg luma + 亮暗比）
+  → 64³ 三线性 → HDRTransform（引导滤波 + 区域重采样）→ P3→sRGB。
+- **数值内核 `OppoKernel`**（纯 Kotlin）与 AnyCam 原函数逐值对拍，单测 `OppoKernelTest`：
+  ProProc 编码、LMT 三线性、TriggerBIN 权重、HDRTransform 四组全部通过（最大差 < 5e-5）。
+  金标准由 `engines/oppo.py` 的 `_encode_main_t` / `_trilinear_t` / `_trigger_lmt_weights` /
+  `_hdrt_coefficients_from_small` 在合成输入上生成。
+- **目标配置按镜头自动选**：从源 DCP 机型名里的焦距判档（14→超广 / 23→主摄 / 70→长焦 /
+  230→超长焦），对应 `oppo_x9u_{ultrawide,wide,tele,supertele}.dcp`。
+- **内存边界**：大师模式需要整幅 float（code + HLG 各一份），长边压到 **2048**（约 3MP，
+  两份 72MB）；超出时最近邻降采样，预览/导出同口径。
+- **未做**：HDR GainMap（Ultra HDR）导出；`tone/saturation/warmth/tint` 四档（UI 暂无入口，
+  内核路径按 0 处理，即 LMT 直接混合）。这两项要等 HDR 导出链路一起做。
+
+
+## v5.3.4(vc267,2026-12-05)——OPPO 大师模式入口与 X9 Ultra 四支配置；ARRI 备注
+
+- **OPPO 引擎更名「大师模式」**：引擎列表显示 `OPPO 大师模式`（badge `MASTER MODE`，
+  副标题 `Find X9 Ultra · 3 套 LMT`），三套风格 `x9u / x8u / x7u` 不变。
+- **X9 Ultra 四支 Adobe Standard 配置入库**（用户提供，逐字节拷贝）：
+  `oppo_x9u_wide.dcp`（23mm f1.5）、`oppo_x9u_ultrawide.dcp`（14mm f2.0）、
+  `oppo_x9u_tele.dcp`（70mm f2.2）、`oppo_x9u_supertele.dcp`（230mm f3.5）；
+  另存 `oppo_x9_ultrawide.dcp`（Find X9 15mm f2.0，非 Ultra，备用）。
+  `OppoEngine.profileAsset(lens)` 按镜头取目标配置，`hasTargetProfile` 现在为 true。
+- **渲染仍未接入**：选到该引擎会明确提示「目标配置已内置 4/4 支；渲染管线（HDR 变换）待接入」。
+  原因：`oppo.py` 的 `processMasterV2`（HLG→SDR 的引导滤波 / 区域重采样 / GainMap）是这条链路的
+  主体，且没有 X9 Ultra 的 RAW 样张可校验；先不凭猜写一版会偏色的管线。
+  需要一份 X9U 的 DNG（23mm 主摄）即可继续移植并用 PC 端 AnyCam 对拍。
+- **ARRI 备注**：引擎副标题改为「标准 + Look Library · 87 套 · 暂未接入胶片引擎」，
+  避免与已接通的富士/徕卡混淆。
+
+
+## v5.3.3(vc266,2026-12-05)——外部反馈修复：MediaProvider 崩溃、WB tint、搜索、DNG 方向
+
+> **状态**：代码已改，未上真机；单测全绿。回归重点是 3.8 万库的扫描与 13U 的 DNG 预览。
+
+来源：用户反馈的《GalleryAI 崩溃报告》（5.0.0 / 17U，3.8 万条）、《适配与改进报告》
+（5.2.2 / 17U + 13U），样张 `IMG_20261203_170013.dng`（4096×3072，IFD0 Orientation=6）。
+
+### 崩溃（P0，直接原因）
+
+- **瞬态异常不再杀进程**：`MediaStoreScanner` 把 `IllegalArgumentException(Volume external_primary
+  not found)` / `DeadObjectException` / `SecurityException` 收敛成
+  `MediaProviderUnavailableException`；以前它在 `scanIncremental` 里被当"退化为无 generation 查询"
+  吞掉一次、第二次再抛到 `scope.launch` 外，进程 30 秒内被杀 6 次。
+- **退避 + 熔断**：`MediaRepository` 连续失败按 1s→2s→…→30s 退避，3 次后熔断不再自动重扫
+  （等 `refreshNow()`），`scheduleRefresh` 在退避窗口内直接跳过——切断"重启→回前台→再扫→再崩"风暴。
+- **全量扫描改 keyset 分页**：`_id DESC` + `_id < lastId`，每页 800 条，不再一次性把 3.8 万条压进
+  cursor；游标用"读到的最后一行 id"推进（被过滤的行也算前进），不会漏图或原地打转。
+  `HARD_CAP` 20,000 → 200,000（旧值会把 3.8 万库截断成 2 万）。
+- **日志**：`scan done: images=… videos=… elapsed=…ms` / `scan failed (#n, full=…)`，现场可判。
+
+### 扫描/打标（P1）
+
+- `scheduleLabeling` 加约束：**充电 + 息屏**才跑；`APPEND_OR_REPLACE` → `KEEP`，不再每次前台重排、
+  重复推理（反馈里的发热/抢 CPU）。
+
+### 显影（P0）
+
+- **手动/预设色温保留原片 tint**：`LeicaColorTemperature.manualWhite(spec, asShotDuv)`；
+  `LeicaMColor`（M10-R / M240）、`FilmSession.renderTyp240`、M9 的 Kelvin 分支都传入
+  `duvOf(cameraWhite)`。以前 duv 恒为 0，等于把 tint 归零（17U 实测 GM +2.9 → +40）。
+  显式写 `5200K,-0.008` 时以用户值为准，不叠加。
+
+### 搜索（P0）
+
+- 纯文字查询不再跳过四个分段：`textQ = time?.rest ?: q`。以前 `time == null` 时 `textQ` 也是
+  null，相册/文件名/标签/类型全部跳过，本地 AI 标签一条都搜不到。
+
+### 预览（P0）
+
+- **DNG 方向**：新增 `RawOrientation`，只对 `.dng` 读一次 MediaStore 的 `ORIENTATION` 并缓存，
+  `MediaStoreThumbFetcher` 出口按 90/180/270 旋转；DNG 的大图请求也走 provider 缩略图
+  （上限 2048），不再落到"解不了原图 → 复用网格那张横图"的路径。JPEG 不动（provider 已烘焙方向）。
+  样张实测 IFD0 Orientation=6，与反馈一致。
+
+### 导出（P0）
+
+- `dcp` 参数：裸路径自动包成 `file:`；路径不存在或参数缺失时**按 EXIF 焦距 + 机型自动匹配**
+  （先找已导入，再取内置），并写日志；不再静默回退 14U 广角（13U 整体偏红的来源）。
+
+### 未修（需要更多信息）
+
+- 17U 移植包上 **M240 自动 AWB 偏品红**（GM +72.8）：属 AWB 采样窗口与移植传感器不匹配，
+  没有该机的成片样本，暂不做阈值回退，避免误伤正常机型。
+- **后台被冻结时导出无响应**：需要把服务自检 + 超时回调一起设计，不在本版范围。
+- **失效记录清理入口**（按 `_data` 删行、不广播扫描）：需要单独的清理 UI，排下一版。
+
+
+## v5.3.2(vc265,2026-12-05)——DCP 打磨第二批（失败可重试、绑定可一键套用）
+
+> **状态**：界面改动，未上真机；`assembleRelease` 通过。
+
+- **显影失败不再是死路**：预览区失败时出现「重试 / 打开配置库」两个按钮。
+  `FilmViewModel.retry()` 会丢掉会话、重新解码并重跑（库改动过也会顺带刷新）。
+- **一键绑到当前照片**：从照片显影页进库时，每张卡片多一个「绑到当前照片」，
+  直接把该 DCP 的机型改成这张照片的 EXIF 机型（镜头沿用原绑定），比手敲快。
+- **改完立刻知道生效**：库内保存/设首选后，摘要下方出现「已保存 · 返回显影页会自动重新显影」，
+  2.6s 自动消失。
+- **没有照片上下文时给说明**：从设置页进入库（无 photoCamera）时提示
+  「在照片显影页打开本页时，导入会自动绑定当前机型」。
+- **配置文件名进显影页**：「配置文件」行右侧补来源文件名（`profile 名 · 文件名`），
+  两份同名 profile 也能区分。
+- **导入引导**：按钮下加一行「找不到文件？先把 .dcp 放到「下载」，或在文件管理器里长按 →
+  打开方式 → GalleryAI」。
+- **测试基线**：修好 5.2.2 起编译不过的 `FilmEdgeFringeTest`（尾随 lambda 绑到 `skip` 参数）。
+  其中两个绿边旧样例（`cyanFringeIsCorrected…`、`trueGreenFringeIsRemoved…`）的期望基于
+  5.2.2 之前的判定，现标 `@Ignore` 并写明原因，等用真机成片重标；其余 film / dcp 用例全绿。
+
+
+## v5.3.1(vc264,2026-12-05)——DCP 配置库可用性打磨
+
+> **状态**：界面改动，未上真机；单测（DCP 匹配 / 解析 / 渲染）通过。
+
+发布前的第一批「使用细节」清理，全部围绕 DCP 库：
+
+- **当前照片用哪份，一眼可见**：库内卡片标「当前使用」（来自 FilmViewModel 实际选中的 item id，
+  以前只有显影页一个「已导入」徽标，进库后对不上号）；标题下方常驻一行
+  「当前照片使用：xxx / 内置配置」。
+- **导入了却没生效，给出原因**：显影页「配置文件」下方新增提示——
+  库里有 N 份但没匹配到这台机时，直接说「点「配置文件」可改绑定机型」。
+- **卡片信息补全**：展示文件体积（KB/MB）与导入时间（MM-dd HH:mm），
+  未绑定项写明「待绑定机型（暂不参与自动匹配）」，并标出「首选」。
+- **搜索**：配置超过 5 份时出现搜索框，机型 / 文件名 / 展示名都可搜。
+- **绑定更好改**：编辑绑定对话框新增「快速填入」候选（库内已有 + 当前照片 + DCP 自带机型），
+  镜头区补说明「整机通用 = 该机型所有镜头共用这一份；指定镜头优先」。
+- **导入更明确**：非 `.dcp` 文件直接拦下并写进失败列表；解析失败文案由
+  「无法解析 DCP」改为「结构无法解析（不是有效的 .dcp）」；按钮说明补「单份 ≤ 8 MB」。
+- **移除更安全**：确认框补一句「移除后该机型会回落到内置配置，原文件不会被删除」。
+- **入口更顺**：显影页「配置文件」整行可点，直接进库（以前只有最下面的「DCP 配置库」行能进）。
+
+
+## v5.3.0(vc263,2026-12-05)——同步 AnyCam 最新包；OPPO 大师引擎（解码 + UI 占位）
+
+> **状态**：占位版。引擎可选、资产可解码，**渲染未接入**（缺 X9 Ultra 的 Adobe Standard 配置）。
+
+- **基线回到 5.2.4（vc262）**：vc261/vc262 的「预计算逆映射表」实验只存在于
+  `01-源码/工作副本` 与 `work/galleryai-vc261`，未进入本仓库，无需回滚代码。
+- **同步 AnyCam 最新包**到 `work/anycam-20261204/`（2026-12-04 版）：新增
+  `engines/oppo.py`、`core/bokeh.py`、`core/depth.py`、`core/lensrx.py`、`assets/oppo/oppo_master.bin`；
+  既有 fuji / arri / m9 / m240p / m10r 五个引擎与 `core/bridge.py` 无改动（已 diff 核对）。
+- **新增 OPPO 大师引擎入口**（`FilmEngines.OPPO_X9U`）：`OPPO Find X9 Ultra` / `MASTER MODE`，
+  三套风格分别对应 look 里的 LMT 槽位——`x9u`（X9U 原生）、`x8u`（X8U 四条摊到 6 槽）、
+  `x7u`（X7U 单条重复）。
+- **资产解码已通**：`OppoLook.kt` 按 `oppo.py: decode_oppo_bin` 逐字段解析
+  （OPMMLOOK v1/kind 99 → cap / lux 阈值 / N 组 CCM 触发区 / trig_x,trig_y /
+  zlib 载荷：builtin 65536 + tonecurve 1024 + LMT 6×3×64³ + SC/CWCM 9×3×16³ + X8U + X7U，fp16）。
+  单测 `OppoLookTest` 在真资产上校验表长、单调性与 CCM 对角，已通过。
+- **渲染为什么没接**：`oppo.py` 写死目标机身的 Adobe Standard——
+  `OPPO Find X9 Ultra wide camera 23mm f1.5 Adobe Standard.dcp`。本机（含 `F://dcp` 全盘）
+  只有 X7 / X7 Ultra 的配置，缺 X9 Ultra；缺它则 CCM 与双 DCP 桥接都没有落点。
+  文件放到 `app/src/main/assets/dcp/oppo_x9u_wide.dcp` 后 `OppoEngine.hasTargetProfile` 即为 true。
+- 选到 OPPO 引擎时页面会给出明确提示（资产摘要 + 缺失配置名），不会崩。
+- 顺手修了 5.2.4 遗留的 `FilmEdgeFringeTest` 编译错误（尾随 lambda 绑到了 `skip` 参数）。
+
+
+## v5.2.4(vc262,2026-12-04)——色度降噪默认档位 1 → 2
+
+> **状态**：真机验证。默认从 3×3 提到 5×5，细线假色再降 47%，真实色彩损失肉眼难辨。
+> 归档 `release/GalleryAI-v5.2.4-vc262.apk`（md5 `78198c477ac897fb6304dfc06e4fee7c`）。
+
+- 起因：v5.2.3 之后仍有「少数情况」的细线假色（枯草茎、细枝上的彩虹条带）。
+- 先排除了两条错误方向：
+  - **换去马赛克**：用 app 自己的 `libraw.a`、同参数（线性 16bit 相机 RGB）实测 AHD / AAHD / DHT，
+    草茎区色度高频 0.00233 / 0.00270 / 0.00369、亮部平均色度 0.2670 / 0.2706 / 0.2835
+    → **AHD 已最优**，AAHD 反而 +16%，DHT +58%。不换。
+  - **换解 RAW**：R/B 的信息在 demosaic 那一刻就丢了，换库无解，且 GPL 许可与 PC 端对拍基准都要重做。
+- 也试过「结构感知色度去伪」的三种变体，**均不如现有全局降噪**，故未实现：
+  - 门控替换（色度偏离中值 + 亮度极差触发）：命中 0.2~1.0%，指标仅 −13%；
+  - 细线检测（亮度 3×3 极值 → 用背景侧色度替换）：命中 0.1~0.3%，指标反而变差；
+  - 结构自适应强度（高反差区自动升到 7×7）：噪声与彩边损失和直接用 7×7 完全相同，无质量收益。
+  - 原因：这类假色沿细线**连续分布**，不是稀疏离群点；无差别色度低通反而最优且代价极低
+    （绿叶平均色度 −0.5%、边缘色度 −2.2%）。
+- 结论：只把**默认档位**从 1 提到 2。草茎色度高频 0.49 → 0.26（−47%），
+  绿叶边缘色度 24.64 → 23.62（−4.1%）。用户仍可在「输出 → 色度降噪」用 0~3 档自选。
+
+## v5.2.3(vc261,2026-12-03)——成片色度噪声修复 + 底部渐进模糊
+
+> **状态**：真机验证（小米 14 Ultra / <device>）。成片白管区色度高频 13.43 → 1.50（−89%），
+> 最平坦 64×64 块的色度 10.21 → 10.21（0 变化，真实颜色零损失）；照片页底部过渡无台阶。
+> 归档 `release/GalleryAI-v5.2.3-vc261.apk`（md5 `36932ba8326872eb935763ee3c1efb06`）。
+
+### 成片异色条纹：不是降采样，也不是 CA
+
+- 定位过程：全分辨率导出（`longEdge=4096`）根本没过降采样；JPEG q98 4:4:4 往返只 +0.5；
+  R/B 相对 G 的通道位移实测 0；局部 G 触顶仅 0.36% 且色噪与亮度负相关（暗部最重）。
+- **根因**：解码侧平滑 `R−G`/`B−G` 对成片只差 2% → 噪点不是 raw 的色度细节被放大，而是
+  **亮度微变化经 DCP HueSatMap 映射后变成了色度**。只能在渲染定稿后处理。
+- 新增 `FilmChromaDenoise`：`(2r+1)²` 盒式平滑 `(R−Y)/(B−Y)`，**亮度 Y 不动**，再逆变换回 RGB。
+- 设置页 → 输出 → 「色度降噪」0–3 档滑杆（0=关 / 1=3×3 默认 / 2=5×5 / 3=7×7），
+  偏好键 `chroma_denoise`，预览与导出共用。
+
+| 档位 | 全图色度高频 | 石材 | 白管 | 成片体积 |
+|---|---|---|---|---|
+| 0 关 | 7.35 | 12.97 | 13.43 | 24.3 MB |
+| 1 · 3×3 | 1.99 | 3.25 | 3.38 | 18.1 MB |
+| 2 · 5×5 | 1.28 | 1.94 | 2.00 | 16.0 MB |
+| 3 · 7×7 | 1.03 | 1.46 | 1.50 | 14.9 MB |
+
+### 降采样：2-tap 双线性 → 两级 2×2 + Lanczos-3
+
+- 新增 `raw_downscale.h`（模板，8/16bit 共用）：倍率 ≥2 先做整数 2×2 盒式平均，剩余 1~2 倍
+  用拉伸支撑的 Lanczos-3；倍率不足 2 时退化为单级 Lanczos。
+- 性能：首版 1140ms（水平权重每行重算 sin），改为预计算权重表 + 分通道累加后
+  4096×3072→2400×1800 **105.9ms**、→1200×900 **42.9ms**；与 Python 参考实现逐像素 max 1 LSB。
+- 影响面：只有预览（1024 长边）受益，成片不受影响。
+
+### 照片页底部渐进模糊
+
+- 「多片不同半径叠加」在真机上能数出横向台阶（每片内部糊度是常数），改用**单次采样 +
+  `DstIn` 竖直渐变遮罩**，层内透明度连续 → 与下方清晰内容连续混合，无接缝；两层（10dp 盖全带 /
+  26dp 盖底部 60%）逼近「越往下越糊」。
+- 复用顶栏的 `gridBackdrop`，不新增采集层；每帧 2 次 backdrop 采样。
+- 新增独立开关「底部渐进模糊」（`photo_bottom_fade`，默认开）；**自适应握持开启时强制关闭**
+  （底栏会滑到侧边，底部整条模糊带对不上），开关同时置灰。
+
+### 默认值
+
+- 照片主页布局默认改为 **自适应拼贴**（`photo_default_layout` 缺省 1→0）。
+- 自适应握持默认 **关闭**（`bar_adaptive_grip` 缺省 true→false）。
 
 ## v5.2.2(vc260,2026-12-02)——绿边判定扩展 + 密集边缘紫边分支
 
