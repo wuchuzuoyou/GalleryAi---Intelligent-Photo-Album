@@ -92,7 +92,11 @@ internal class ArriEngine private constructor(
     private val look: ArriLut?,
     private val display: ArriLut,
     private val exposure: Float,
+    private val encoding: LogEncoding,
 ) {
+    /** 场景 → log 的编码：ARRI 为 AWG3 + LogC3 EI800，徕卡为 BT.2020 + L-Log（AnyCam `llog.py`）。 */
+    enum class LogEncoding { LOGC3, LLOG }
+
     private val pixel = FloatArray(3)
     private val awg = FloatArray(3)
     private val logIn = FloatArray(3)
@@ -110,9 +114,7 @@ internal class ArriEngine private constructor(
             pixel[2] = pixel[2].coerceAtLeast(0f)
             sourceHueSat?.let { applySource(it) }
             FilmMath.mul(proPhotoToAwg3, pixel[0] * exposure, pixel[1] * exposure, pixel[2] * exposure, awg)
-            logIn[0] = logC3(awg[0])
-            logIn[1] = logC3(awg[1])
-            logIn[2] = logC3(awg[2])
+            for (c in 0..2) logIn[c] = if (encoding == LogEncoding.LLOG) lLog(awg[c]) else logC3(awg[c])
             val graded = look?.let { lut -> lut.sample(logIn[0], logIn[1], logIn[2], mapped); mapped } ?: logIn
             display.sample(graded[0], graded[1], graded[2], mapped)
             // Gamma 2.4 显示 → BT.1886 线性 Rec.709（sRGB 同基色）
@@ -124,7 +126,8 @@ internal class ArriEngine private constructor(
             val srcMax = maxOf(cr, cg, cb)
             var w = ((v - HIGHLIGHT_START) / (1f - HIGHLIGHT_START)).coerceIn(0f, 1f)
             w = maxOf(w, ((srcMax - HIGHLIGHT_START) / (1f - HIGHLIGHT_START)).coerceIn(0f, 1f))
-            if (w > 0f) {
+            // L-Log 电脑端不做这一步
+            if (w > 0f && encoding == LogEncoding.LOGC3) {
                 w = w * w * (3f - 2f * w)
                 r += (v - r) * w
                 g += (v - g) * w
@@ -198,6 +201,7 @@ internal class ArriEngine private constructor(
             display: ArriLut,
             exposure: Float,
             useHueSat: Boolean = true,
+            encoding: LogEncoding = LogEncoding.LOGC3,
         ): ArriEngine {
             val cm1 = requireNotNull(source.colorMatrix1) { "源 DCP 缺少 ColorMatrix1" }
             val cm2 = source.colorMatrix2 ?: cm1
@@ -230,8 +234,27 @@ internal class ArriEngine private constructor(
                     source.hueSatDims[2],
                 )
             } else null
-            val awg = FilmMath.matMul(xyzToAwg3, FilmMath.matMul(LeicaDcpBridge.adapt(d50, d65), proPhotoToXyz))
-            return ArriEngine(sourceMatrix, table, source.hueSatEncoding == 1, awg, look, display, exposure)
+            val toLogSpace = if (encoding == LogEncoding.LLOG) xyzToBt2020 else xyzToAwg3
+            val awg = FilmMath.matMul(toLogSpace, FilmMath.matMul(LeicaDcpBridge.adapt(d50, d65), proPhotoToXyz))
+            return ArriEngine(sourceMatrix, table, source.hueSatEncoding == 1, awg, look, display, exposure, encoding)
+        }
+
+        /** 由 BT.2020 原色与 D65 白点（与 [d65] 同值）精确推出，中性白映射到 (1, 1, 1)。 */
+        private val xyzToBt2020: FloatArray = run {
+            val xs = floatArrayOf(0.708f, 0.170f, 0.131f)
+            val ys = floatArrayOf(0.292f, 0.797f, 0.046f)
+            val prim = FloatArray(9)
+            for (j in 0..2) {
+                prim[j] = xs[j] / ys[j]; prim[3 + j] = 1f; prim[6 + j] = (1f - xs[j] - ys[j]) / ys[j]
+            }
+            val sc = FloatArray(3).also { FilmMath.mulVec(FilmMath.inv3(prim), d65, it) }
+            FilmMath.inv3(FloatArray(9) { prim[it] * sc[it % 3] })
+        }
+
+        /** Leica L-Log OETF（L-Log Reference Manual）。 */
+        private fun lLog(x: Float): Float {
+            val lin = max(x, 0f)
+            return if (lin <= 0.006f) 8f * lin + 0.09f else 0.27f * log10(max(1.3f * lin + 0.0115f, 1e-12f)) + 0.6f
         }
 
         private fun logC3(x: Float): Float =

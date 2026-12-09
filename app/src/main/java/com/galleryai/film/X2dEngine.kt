@@ -222,8 +222,12 @@ internal class X2dEngine private constructor(
         private val p3 = FloatArray(3)
         private val srgb = FloatArray(3)
 
-        /** Renders [count] linear camera RGB pixels in `cam` into interleaved sRGB-encoded floats `out`. */
-        fun render(cam: FloatArray, count: Int, sceneExposure: Float, out: FloatArray) {
+        /**
+         * Renders [count] linear camera RGB pixels in `cam` into interleaved Display P3（sRGB 传递函数）floats `out`
+         * (AnyCam `out_space = p3`)。[hdr] 非 null 时同时写出 HDR 支路的 P3 线性值
+         * （`display = hdr` 的色域回拉，峰值 `HNCS_HDR_PEAK`，SDR 白 = 1），供 Ultra HDR 增益图用。
+         */
+        fun render(cam: FloatArray, count: Int, sceneExposure: Float, out: FloatArray, hdr: FloatArray? = null) {
             bridge.toCameraCodes(cam, count, sceneExposure, 1f, clampOutput = true)
             val hdrMaxGain = X2dLook.HDR_MAX_GAIN.toFloat()
             val hdrLimit = X2dLook.HDR_RGB_LIMIT.toFloat()
@@ -282,6 +286,11 @@ internal class X2dEngine private constructor(
                 }
 
                 FilmMath.mul(HASS_TO_P3, r * hdrMaxGain, g * hdrMaxGain, b * hdrMaxGain, p3)
+                if (hdr != null) {
+                    srgb[0] = p3[0]; srgb[1] = p3[1]; srgb[2] = p3[2]
+                    pullP3Gamut(srgb, HNCS_HDR_PEAK)
+                    hdr[i] = srgb[0]; hdr[i + 1] = srgb[1]; hdr[i + 2] = srgb[2]
+                }
                 val y = P3_LUMA[0] * p3[0] + P3_LUMA[1] * p3[1] + P3_LUMA[2] * p3[2]
                 val mn = minOf(p3[0], minOf(p3[1], p3[2]))
                 val negScale = if (mn < 0f) y / (y - mn).coerceAtLeast(1e-12f) else 1f
@@ -300,11 +309,10 @@ internal class X2dEngine private constructor(
                 } else {
                     p3[0] = 0f; p3[1] = 0f; p3[2] = 0f
                 }
-                pullP3Gamut(p3)
-                FilmMath.mul(P3_TO_SRGB, p3[0], p3[1], p3[2], srgb)
-                out[i] = FilmMath.srgbEncode(srgb[0].coerceIn(0f, 1f))
-                out[i + 1] = FilmMath.srgbEncode(srgb[1].coerceIn(0f, 1f))
-                out[i + 2] = FilmMath.srgbEncode(srgb[2].coerceIn(0f, 1f))
+                pullP3Gamut(p3, 1f)
+                out[i] = FilmMath.srgbEncode(p3[0])
+                out[i + 1] = FilmMath.srgbEncode(p3[1])
+                out[i + 2] = FilmMath.srgbEncode(p3[2])
             }
         }
 
@@ -391,20 +399,21 @@ internal class X2dEngine private constructor(
             hsl2rgb(hslA[0], sNew, lNew, out)
         }
 
-        private fun pullP3Gamut(rgb: FloatArray) {
+        /** `_pull_p3_gamut_t`：按 P3 亮度保色相，把负值与超过 [maxVal] 的通道压回。 */
+        private fun pullP3Gamut(rgb: FloatArray, maxVal: Float) {
             val y = P3_LUMA[0] * rgb[0] + P3_LUMA[1] * rgb[1] + P3_LUMA[2] * rgb[2]
             if (y <= 0f) { rgb[0] = 0f; rgb[1] = 0f; rgb[2] = 0f; return }
-            if (y >= 1f) { rgb[0] = 1f; rgb[1] = 1f; rgb[2] = 1f; return }
+            if (y >= maxVal) { rgb[0] = maxVal; rgb[1] = maxVal; rgb[2] = maxVal; return }
             val mn = minOf(rgb[0], minOf(rgb[1], rgb[2]))
             val negScale = if (mn < 0f) y / (y - mn).coerceAtLeast(1e-12f) else 1f
-            var rr = y + (rgb[0] - y) * negScale
-            var gg = y + (rgb[1] - y) * negScale
-            var bb = y + (rgb[2] - y) * negScale
+            val rr = y + (rgb[0] - y) * negScale
+            val gg = y + (rgb[1] - y) * negScale
+            val bb = y + (rgb[2] - y) * negScale
             val mx = maxOf(rr, maxOf(gg, bb))
-            val hiScale = if (mx > 1f) (1f - y).coerceAtLeast(0f) / (mx - y).coerceAtLeast(1e-12f) else 1f
-            rgb[0] = (y + (rr - y) * hiScale).coerceIn(0f, 1f)
-            rgb[1] = (y + (gg - y) * hiScale).coerceIn(0f, 1f)
-            rgb[2] = (y + (bb - y) * hiScale).coerceIn(0f, 1f)
+            val hiScale = if (mx > maxVal) (maxVal - y).coerceAtLeast(0f) / (mx - y).coerceAtLeast(1e-12f) else 1f
+            rgb[0] = (y + (rr - y) * hiScale).coerceIn(0f, maxVal)
+            rgb[1] = (y + (gg - y) * hiScale).coerceIn(0f, maxVal)
+            rgb[2] = (y + (bb - y) * hiScale).coerceIn(0f, maxVal)
         }
     }
 
@@ -463,12 +472,8 @@ internal class X2dEngine private constructor(
             0.00000000f, 0.04511338f, 1.04394437f,
         )
         private val P3_LUMA = floatArrayOf(P3_TO_XYZ[3], P3_TO_XYZ[4], P3_TO_XYZ[5])
-        private val SRGB_TO_XYZ = floatArrayOf(
-            0.4124564f, 0.3575761f, 0.1804375f,
-            0.2126729f, 0.7151522f, 0.0721750f,
-            0.0193339f, 0.1191920f, 0.9503041f,
-        )
-        private val P3_TO_SRGB = FilmMath.matMul(FilmMath.inv3(SRGB_TO_XYZ), P3_TO_XYZ)
+        /** HNCS HDR 支路的峰值（AnyCam `HNCS_HDR_PEAK`）。 */
+        private const val HNCS_HDR_PEAK = 10.23f
         private val HASS_TO_P3 = FilmMath.matMul(
             FilmMath.matMul(
                 FilmMath.inv3(P3_TO_XYZ),
@@ -496,7 +501,10 @@ internal class X2dEngine private constructor(
             doubleArrayOf(600.0, 0.33724, 0.36051, -116.450),
         )
 
-        private fun xyzToRobertsonCct(xyz: FloatArray): Float {
+        private fun xyzToRobertsonCct(xyz: FloatArray): Float = xyzToTempTint(xyz).first.toFloat()
+
+        /** `xyz_to_temp_tint_robertson`。 */
+        internal fun xyzToTempTint(xyz: FloatArray): Pair<Double, Double> {
             val den = (xyz[0] + 15.0 * xyz[1] + 3.0 * xyz[2]).coerceAtLeast(1e-12)
             val u = 4.0 * xyz[0] / den
             val v = 6.0 * xyz[1] / den
@@ -508,10 +516,41 @@ internal class X2dEngine private constructor(
                 if (ds[i] * ds[i + 1] <= 0.0) {
                     val f = abs(ds[i]) / (abs(ds[i]) + abs(ds[i + 1]) + 1e-18)
                     val mired = ROB_TABLE[i][0] * (1.0 - f) + ROB_TABLE[i + 1][0] * f
-                    return if (mired > 1e-9) (1e6 / mired).toFloat() else 50000f
+                    val temp = if (mired > 1e-9) 1e6 / mired else 50000.0
+                    val s0 = ROB_TABLE[i][3]
+                    val s1 = ROB_TABLE[i + 1][3]
+                    var vx = (1.0 / hypot(1.0, s0)) * (1.0 - f) + (1.0 / hypot(1.0, s1)) * f
+                    var vy = (s0 / hypot(1.0, s0)) * (1.0 - f) + (s1 / hypot(1.0, s1)) * f
+                    val nrm = hypot(vx, vy)
+                    vx /= nrm; vy /= nrm
+                    val u0 = ROB_TABLE[i][1] * (1.0 - f) + ROB_TABLE[i + 1][1] * f
+                    val v0 = ROB_TABLE[i][2] * (1.0 - f) + ROB_TABLE[i + 1][2] * f
+                    return temp to ((u - u0) * vx + (v - v0) * vy)
                 }
             }
-            return 5500f
+            return 5500.0 to 0.0
+        }
+
+        /** `temp_tint_to_xyz_robertson`（Y = 1）。 */
+        internal fun tempTintToXyz(temp: Double, tint: Double): FloatArray {
+            val mired = (1e6 / maxOf(temp, 1667.0)).coerceIn(0.0, 600.0)
+            var idx = 0
+            for (i in 0 until ROB_TABLE.size - 1) if (mired >= ROB_TABLE[i][0]) idx = i
+            val (m0, u0, v0, s0) = ROB_TABLE[idx]
+            val (m1, u1, v1, s1) = ROB_TABLE[idx + 1]
+            val w0 = (m1 - mired) / (m1 - m0)
+            val w1 = 1.0 - w0
+            val n0 = hypot(s0, 1.0)
+            val n1 = hypot(s1, 1.0)
+            val nu = w0 * (1.0 / n0) + w1 * (1.0 / n1)
+            val nv = w0 * (s0 / n0) + w1 * (s1 / n1)
+            val nn = hypot(nu, nv)
+            val u = w0 * u0 + w1 * u1 + tint * (nu / nn)
+            val v = w0 * v0 + w1 * v1 + tint * (nv / nn)
+            val den = u - 4.0 * v + 2.0
+            val x = 1.5 * u / den
+            val y = v / den
+            return floatArrayOf((x / y).toFloat(), 1f, ((1.0 - x - y) / y).toFloat())
         }
 
         private fun interpMatrix(anchors: List<Pair<Float, FloatArray>>, t: Float): FloatArray {
@@ -570,18 +609,6 @@ internal class X2dEngine private constructor(
             out[2] = ch(hk - 1f / 3f)
         }
 
-        fun toAdobeMapping(adobe: DcpProfile): LeicaM240Look.AdobeMapping {
-            val fm1 = requireNotNull(adobe.forwardMatrix1) { "X2D Adobe DCP 缺 ForwardMatrix1" }
-            val fm2 = adobe.forwardMatrix2 ?: fm1
-            val hs1 = requireNotNull(adobe.hueSat1) { "X2D Adobe DCP 缺 HueSatMap1" }
-            val hs2 = adobe.hueSat2 ?: hs1
-            val t1 = when (adobe.illuminant1) { 17 -> 2856f; 21 -> 6504f; else -> 2856f }
-            val t2 = when (adobe.illuminant2) { 17 -> 2856f; 21 -> 6504f; else -> 6504f }
-            return LeicaM240Look.AdobeMapping(
-                fm1, fm2, adobe.hueSatDims[0], adobe.hueSatDims[1], t1, t2, hs1, hs2,
-            )
-        }
-
         fun create(
             lookData: X2dLook,
             adobeDcp: DcpProfile,
@@ -589,13 +616,22 @@ internal class X2dEngine private constructor(
             camMul: FloatArray,
             wb: String = "camera",
             lookName: String = "standard",
+            wbTemp: Float = 0f,
+            wbTint: Float = 0f,
         ): X2dEngine {
-            val mapping = toAdobeMapping(adobeDcp)
+            val mapping = LeicaDcpBridge.mappingOf(adobeDcp)
             val cm1 = requireNotNull(adobeDcp.colorMatrix1) { "X2D Adobe DCP 缺 ColorMatrix1" }
             val cm2 = adobeDcp.colorMatrix2 ?: cm1
             val whiteScene = LeicaDcpBridge.cameraWhite(source, camMul)
-            val targetWhite = LeicaColorTemperature.manualWhite(wb, LeicaColorTemperature.duvOf(whiteScene))
+            var targetWhite = LeicaColorTemperature.manualWhite(wb, LeicaColorTemperature.duvOf(whiteScene))
                 ?: whiteScene
+            // `solve_wb` 的 --wb-temp / --wb-tint：在 Robertson 温度/色调上微调目标白点
+            val dTemp = wbTemp.coerceIn(-800f, 800f).toDouble()
+            val dTint = wbTint.coerceIn(-50f, 50f).toDouble()
+            if (dTemp != 0.0 || dTint != 0.0) {
+                val (t0, ti0) = xyzToTempTint(targetWhite)
+                targetWhite = tempTintToXyz((t0 + dTemp).coerceIn(1667.0, 20000.0), ti0 - dTint * 0.0002)
+            }
             val nTarget = LeicaDcpBridge.neutralOfWhite(
                 targetWhite, cm1, cm2, mapping.illuminant1Kelvin, mapping.illuminant2Kelvin,
             )

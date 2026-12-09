@@ -25,12 +25,8 @@ import java.util.zip.Inflater
  * x7u       3×64³ × f16     X7 Ultra 的 LMT（单条 → 重复 6 槽）
  * ```
  *
- * 本类只做**解码与结构校验**（vc263 占位版）：把 18MB 的表读进内存、校验长度与形状，
- * 供后续渲染接入；颜色管线（CCM 插值 / ProProc / BasicTone / HDR 变换）尚未移植。
- *
- * 注意：这个文件本身**不含**目标机身的 Adobe Standard 配置。渲染需要一个额外的
- * `OPPO Find X9 Ultra wide camera 23mm f1.5 Adobe Standard.dcp`（见 [OppoEngine]），
- * 否则大师模式的 CCM 无参考、双 DCP 桥接也没有落点。
+ * 本类负责解码与结构校验；渲染见 [OppoEngine]。这个文件本身不含目标机身的
+ * Adobe Standard 配置，双 DCP 桥的目标端是内置的 X9U 23mm 主摄配置。
  */
 class OppoLook private constructor(
     val cap: Float,
@@ -62,40 +58,36 @@ class OppoLook private constructor(
         val matrix: FloatArray,
     )
 
-    @Volatile private var slotCache: Map<String, ShortArray>? = null
+    @Volatile private var slotCache: Map<String, FloatArray>? = null
 
     /**
-     * 三套风格对应的 6 槽 LMT（fp16 原始位）。
+     * 三套风格对应的 6 槽 LMT（float32，同 AnyCam 解码后的精度）。
      * - x9u：look 自带 6 槽；
      * - x8u：4 条 → 6 槽（每 lux 档 cool / 中间混 / warm，中间权重 0.591，同 AnyCam `_x8u_slots`）；
      * - x7u：单条重复 6 槽。
      */
-    fun slots(name: String): ShortArray {
+    fun slots(name: String): FloatArray {
         slotCache?.get(name)?.let { return it }
+        val vol = 3 * 64 * 64 * 64
+        fun h(a: ShortArray, i: Int) = java.lang.Float.float16ToFloat(a[i])
         val built = when (name) {
-            "x8u" -> {
-                val vol = 3 * 64 * 64 * 64
-                val out = ShortArray(6 * vol)
+            "x8u" -> FloatArray(6 * vol).also { out ->
                 for (e in 0 until 2) {
-                    val cool = 2 * e
-                    val warm = 2 * e + 1
-                    System.arraycopy(x8u, cool * vol, out, (3 * e) * vol, vol)
-                    System.arraycopy(x8u, warm * vol, out, (3 * e + 2) * vol, vol)
+                    val cool = 2 * e * vol
+                    val warm = (2 * e + 1) * vol
                     for (i in 0 until vol) {
-                        val c = java.lang.Float.float16ToFloat(x8u[cool * vol + i])
-                        val w = java.lang.Float.float16ToFloat(x8u[warm * vol + i])
-                        out[(3 * e + 1) * vol + i] = java.lang.Float.floatToFloat16(c * (1f - 0.591f) + w * 0.591f)
+                        val c = h(x8u, cool + i)
+                        val w = h(x8u, warm + i)
+                        out[(3 * e) * vol + i] = c
+                        out[(3 * e + 2) * vol + i] = w
+                        out[(3 * e + 1) * vol + i] = (1f - X8U_MIDDLE) * c + X8U_MIDDLE * w
                     }
                 }
-                out
             }
-            "x7u" -> {
-                val vol = 3 * 64 * 64 * 64
-                ShortArray(6 * vol).also { out ->
-                    for (s in 0 until 6) System.arraycopy(x7u, 0, out, s * vol, vol)
-                }
+            "x7u" -> FloatArray(6 * vol).also { out ->
+                for (s in 0 until 6) for (i in 0 until vol) out[s * vol + i] = h(x7u, i)
             }
-            else -> lmt
+            else -> FloatArray(6 * vol) { h(lmt, it) }
         }
         val map = HashMap(slotCache ?: emptyMap()).apply { put(name, built) }
         slotCache = map
@@ -109,6 +101,9 @@ class OppoLook private constructor(
 
     companion object {
         const val ASSET = "film/oppo/oppo_master.bin"
+
+        /** X8U 每 lux 档 cool/warm 之间的中间槽权重（AnyCam `X8U_MIDDLE`）。 */
+        private const val X8U_MIDDLE = 0.591f
 
         private const val MAGIC = "OPMMLOOK"
         private const val VERSION = 1

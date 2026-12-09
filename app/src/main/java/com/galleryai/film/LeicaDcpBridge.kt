@@ -99,6 +99,17 @@ internal class LeicaDcpBridge private constructor(
             21 to 6504f, 22 to 7504f, 23 to 5003f, 24 to 3200f,
         )
 
+        /** 目标端 Adobe Standard 配置 → 桥接用的 FM/HSM 映射（照明体按 DNG 标准光源码）。 */
+        fun mappingOf(profile: DcpProfile): LeicaM240Look.AdobeMapping {
+            val fm1 = requireNotNull(profile.forwardMatrix1) { "目标 DCP 缺 ForwardMatrix1" }
+            val hs1 = requireNotNull(profile.hueSat1) { "目标 DCP 缺 HueSatMap1" }
+            return LeicaM240Look.AdobeMapping(
+                fm1, profile.forwardMatrix2 ?: fm1, profile.hueSatDims[0], profile.hueSatDims[1],
+                illuminants[profile.illuminant1] ?: 2856f, illuminants[profile.illuminant2] ?: 6504f,
+                hs1, profile.hueSat2 ?: hs1,
+            )
+        }
+
         fun typ240(
             source: DcpProfile,
             look: LeicaM240Look,

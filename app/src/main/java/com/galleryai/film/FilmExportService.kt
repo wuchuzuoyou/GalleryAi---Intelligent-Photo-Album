@@ -11,10 +11,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.galleryai.composition.util.ImageUtils
-import com.galleryai.data.DngMetadata
 import com.galleryai.dcp.DcpCatalog
 import com.galleryai.dcp.DcpParser
-import com.galleryai.dcp.DcpProfile
 import com.galleryai.jtl.JcamExport
 import com.galleryai.jtl.JcamRuntime
 import com.galleryai.jtl.JtlExportRequest
@@ -194,19 +192,9 @@ class FilmExportService : Service() {
             var gainW = 0
             var gainH = 0
             val output = withContext(Dispatchers.Default) {
-                val file = req.snapshotFile() ?: req.dcpSource.takeIf { it.startsWith("file:") }
-                    ?.removePrefix("file:")?.let(::File)
-                val profile = when {
-                    file != null -> DcpParser.parse(file.readBytes(), "user_${file.nameWithoutExtension}")
-                    req.dcpSource == DcpProfile.DNG_EMBEDDED_SOURCE -> {
-                        val guess = DcpCatalog.guessLens(applicationContext, Uri.parse(req.sourceUri), File(req.rawPath))
-                        DngMetadata.read(req.rawPath)?.toDcpProfile(DcpProfile.DNG_EMBEDDED_ID, guess.lens)
-                            ?: DcpCatalog.entryFor(guess.lens).let { entry ->
-                                DcpParser.parseAsset(applicationContext, entry.assetPath, req.engineId)
-                            }
-                    }
-                    else -> DcpParser.parseAsset(applicationContext, req.dcpSource.removePrefix("asset:"), req.engineId)
-                }
+                val profile = req.snapshotFile()
+                    ?.let { DcpParser.parse(it.readBytes(), "user_${it.nameWithoutExtension}") }
+                    ?: FilmSourceDcp.load(applicationContext, req.dcpSource, req.engineId)
                 val session = FilmSession(req.rawPath, profile)
                 try {
                     // 与预览同一口径：DNG 镜头增益表默认不应用（AnyCam 电脑端如此），
@@ -234,7 +222,7 @@ class FilmExportService : Service() {
                         params = req.params,
                         onProgress = { reportRender(task, it) },
                         isCancelled = { task.cancelled || !scope.isActive },
-                        gainSink = if (req.hdr && req.engine.body == FilmEngines.Body.OPPO) { bytes, w, h ->
+                        gainSink = if (req.hdr && FilmEngines.supportsUltraHdr(req.engine, req.params)) { bytes, w, h ->
                             gain = bytes
                             gainW = w
                             gainH = h
@@ -364,7 +352,7 @@ class FilmExportService : Service() {
         val params: FilmEngineParams,
         val sourceUri: String,
         val longEdge: Int = 4096,
-        /** 是否输出 Ultra HDR（JPEG_R）；仅 OPPO 大师模式支持。 */
+        /** 是否输出 Ultra HDR（JPEG_R）；见 [FilmEngines.supportsUltraHdr]。 */
         val hdr: Boolean = false,
     ) {
         val engine: FilmEngines.FilmEngine get() = FilmEngines.byId(engineId)
@@ -436,31 +424,13 @@ class FilmExportService : Service() {
          */
         private fun resolveDcp(context: Context, raw: String?, rawPath: String, sourceUri: String): String {
             if (raw != null) {
-                if (raw == DcpProfile.DNG_EMBEDDED_SOURCE ||
-                    raw.startsWith("snapshot:") || raw.startsWith("asset:") || raw.startsWith("file:")
-                ) return raw
+                if (raw.startsWith("snapshot:") || raw.startsWith("asset:") || raw.startsWith("file:")) return raw
                 val f = File(raw)
                 if (f.isFile) return "file:${f.absolutePath}"
                 android.util.Log.w("FilmExport", "dcp=$raw 不是 snapshot:/asset:/file:，也不是存在的文件；改用自动匹配")
             }
-            return runCatching {
-                val guess = DcpCatalog.guessLens(context, Uri.parse(sourceUri), File(rawPath))
-                val imported = FilmDcpStore.find(context, guess)
-                if (imported != null) {
-                    android.util.Log.i("FilmExport", "dcp 自动匹配（导入项）=$guess -> ${imported.item.fileName}")
-                    return "file:${imported.item.filePath}"
-                }
-                if (!guess.profileSourceBody && DngMetadata.read(rawPath)?.hasColorMatrix == true) {
-                    android.util.Log.i("FilmExport", "dcp 自动匹配（DNG 内嵌矩阵）lens=${guess.lens}")
-                    return DcpProfile.DNG_EMBEDDED_SOURCE
-                }
-                val entry = DcpCatalog.entryFor(guess.lens)
-                android.util.Log.i("FilmExport", "dcp 自动匹配（内置）lens=${guess.lens} -> ${entry.assetPath}")
-                "asset:${entry.assetPath}"
-            }.getOrElse {
-                android.util.Log.w("FilmExport", "dcp 自动匹配失败，回退 14U 广角", it)
-                "asset:dcp/xiaomi14u_wide.dcp"
-            }
+            val guess = DcpCatalog.guessLens(context, Uri.parse(sourceUri), File(rawPath))
+            return FilmSourceDcp.resolve(context, guess).source
         }
 
         private const val K_RAW = "raw"

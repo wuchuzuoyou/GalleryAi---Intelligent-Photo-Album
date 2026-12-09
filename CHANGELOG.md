@@ -4,6 +4,33 @@
 
 ---
 
+## 未发布——AnyCam 引擎与上游对齐、接入徕卡 L-Log
+
+- **源端 DCP 一律出自 Adobe**（新 [FilmSourceDcp.kt](app/src/main/java/com/galleryai/film/FilmSourceDcp.kt)）：导入的 DCP 优先，其次按机身/镜头取内置 Adobe Standard；都没有就报错，不再拿 DNG 内嵌矩阵或 14U 配置兜底（双 DCP 两端必须出自同一标定者）。
+- **OPPO 大师**（[OppoEngine.kt](app/src/main/java/com/galleryai/film/OppoEngine.kt)、[OppoKernel.kt](app/src/main/java/com/galleryai/film/OppoKernel.kt)）：
+  - 目标端固定为 X9U 23mm 主摄 DCP，不再按镜头切换。
+  - 全分辨率两遍流式渲染，取消 2048 px 长边上限。
+  - 源端改用 Robertson 场景白点。
+  - 补上照度混合、SC/CWCM、LMT 槽位选择、影调、饱和、冷暖、色调。
+  - AEC 采样与分位数对齐上游。
+  - 输出 Display P3，增益图同色域。
+- **FotuFilm**：FM 与 HSM 的插值改在同一 Robertson 场景白点上进行，不再用 McCamy。
+- **徕卡 M240 / M9 增强改为可选**，默认关：
+  - M240：关 / 柔和高光 / 广色域（Display P3 输出）。
+  - M9：关 / 柔和高光 / 高光延展（导出 Ultra HDR 时带增益图）。
+- **X2D**：
+  - 输出 Display P3，不再裁到 sRGB。
+  - 新增色温微调（±800 K）与色调微调（±50），按上游 `solve_wb` 计算。
+  - 导出 Ultra HDR 时带 HNCS 增益图。
+- **P3 导出**：JPEG 与 Ultra HDR 嵌入 Display P3 ICC（[FilmIcc.kt](app/src/main/java/com/galleryai/film/FilmIcc.kt)）。
+- **Ultra HDR 导出开关**：OPPO、X2D 和开了高光延展的 M9 可用。
+- **新引擎：徕卡 L-Log**：
+  - 链路：ProPhoto D50 → Bradford → BT.2020 → L-Log OETF → 65³ LUT → BT.1886 → sRGB，与上游 `llog.py` 一致。
+  - 共 16 套 Looks。
+  - LUT 不随仓库分发，用 [tools/llog/convert_luts.py](tools/llog/convert_luts.py) 自行生成。
+
+---
+
 ## v6.0(vc302,2026-12-09)——修复物理胶片强光光源增强「关/轻」不可选及富士设置补全中文说明
 
 > **状态**：`:app:testDebugUnitTest` `122` 项（含 `2` 项既有 `@Ignore`，`120` 通过 / `0` 失败）；正式包 `:app:assembleRelease` 已通过并归档至 `release/GalleryAI-v6.0-vc302.apk`（421,247,494 B，md5 `f1c2e4428e778719e1b9b2986e80e358`）。

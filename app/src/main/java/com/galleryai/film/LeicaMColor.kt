@@ -286,7 +286,13 @@ internal class LeicaM9Look private constructor(
             LeicaHighlight(slice, g * EXPOSURE_SCALE * WHITE_LEVEL * 8192f / codeScale)
         }
 
-        fun render(input: FloatArray, count: Int, gain: Float) {
+        fun render(input: FloatArray, count: Int, gain: Float) = render(input, count, gain, null)
+
+        /**
+         * [hdr] 非 null 时（`enhance = range` 的 Ultra HDR 导出）同时写出每个像素的 HDR 线性值：
+         * 拐点以上按 [LeicaHighlight.extendedLinear] 延展，sRGB 原色、SDR 白 = 1。
+         */
+        fun render(input: FloatArray, count: Int, gain: Float, hdr: FloatArray?) {
             bridge.toCameraCodes(input, count, gain * EXPOSURE_SCALE, WHITE_LEVEL)
             val hl = highlight
             for (i in 0 until count * 3 step 3) {
@@ -309,6 +315,7 @@ internal class LeicaM9Look private constructor(
                     if (hl != null) {
                         val idxF = floor(y / codeScale).coerceAtLeast(0f)
                         input[i + c] = hl.sampleSoft(idxF)
+                        if (hdr != null) hdr[i + c] = hl.extendedLinear(idxF)
                     } else {
                         val index = floor(y / codeScale).toInt().coerceIn(0, 2047)
                         input[i + c] = curve[toneOffset + index]
