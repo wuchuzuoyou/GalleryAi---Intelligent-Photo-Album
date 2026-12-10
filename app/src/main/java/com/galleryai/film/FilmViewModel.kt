@@ -8,10 +8,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.galleryai.composition.util.ImageUtils
-import com.galleryai.data.DngMetadata
 import com.galleryai.dcp.DcpCatalog
 import com.galleryai.dcp.DcpLens
-import com.galleryai.dcp.DcpParser
 import com.galleryai.dcp.DcpProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -58,8 +56,6 @@ class FilmViewModel @Inject constructor(
         val cameraName: String,
         val lensTitle: String,
         val focal35: Float?,
-        /** 当前校准是否匹配拍摄机身。 */
-        val sourceBody: Boolean,
         val dcpName: String,
         val width: Int,
         val height: Int,
@@ -101,6 +97,8 @@ class FilmViewModel @Inject constructor(
         val chromaKernel: Int = FilmChromaDenoise.KERNEL_GAUSSIAN,
         /** 大师模式引导滤波核：0=矩形窗（与电脑端一致），1=二项式级联高斯。 */
         val oppoKernel: Int = OppoKernel.KERNEL_BOX,
+        /** 支持的引擎导出 Ultra HDR（JPEG_R，主图 + 增益图）。 */
+        val ultraHdr: Boolean = false,
         val saving: Boolean = false,
         val savedPath: String? = null,
         val error: String? = null,
@@ -113,6 +111,7 @@ class FilmViewModel @Inject constructor(
             chromaDenoise = FilmChromaDenoise.readLevel(prefs),
             chromaKernel = FilmChromaDenoise.readKernel(prefs),
             oppoKernel = prefs.getInt(OPPO_KERNEL, OppoKernel.KERNEL_BOX),
+            ultraHdr = prefs.getBoolean(ULTRA_HDR, false),
         ),
     )
     val state: StateFlow<State> = _state
@@ -182,6 +181,7 @@ class FilmViewModel @Inject constructor(
             chromaDenoise = chromaDenoise,
             chromaKernel = chromaKernel,
             oppoKernel = prefs.getInt(OPPO_KERNEL, OppoKernel.KERNEL_BOX),
+            ultraHdr = prefs.getBoolean(ULTRA_HDR, false),
         )
 
         renderJob = viewModelScope.launch {
@@ -228,37 +228,18 @@ class FilmViewModel @Inject constructor(
         withContext(Dispatchers.IO) {
             val local = rawFileFor(uri)
             val guess = DcpCatalog.guessLens(context, uri, local)
-            val entry = DcpCatalog.entryFor(guess.lens)
-            val imported = runCatching { FilmDcpStore.find(context, guess) }
-                .onFailure { android.util.Log.w("Film", "Cannot read DCP library", it) }
-                .getOrNull()
-            val embedded = if (imported == null && !guess.profileSourceBody) {
-                DngMetadata.read(local.absolutePath)?.toDcpProfile(
-                    id = DcpProfile.DNG_EMBEDDED_ID,
-                    lens = guess.lens,
-                )
-            } else null
-            val prof = imported?.profile ?: embedded ?: profileCache.getOrPut(entry.id) {
-                DcpParser.parseAsset(context, entry.assetPath, entry.id)
-            }
-            val src = when {
-                imported != null -> "file:${imported.item.filePath}"
-                embedded != null -> DcpProfile.DNG_EMBEDDED_SOURCE
-                else -> "asset:${entry.assetPath}"
-            }
+            val resolved = FilmSourceDcp.resolve(context, guess, profileCache)
+            val imported = (resolved as? FilmSourceDcp.Imported)?.selected
+            val prof = resolved.profile
+            val src = resolved.source
             val session = FilmSession(local.absolutePath, prof)
             val p = session.prepare(edge, correctDng = lensCorrection)
             val cameraName = guess.bodyLabel ?: guess.camera.ifBlank { guess.uniqueCameraModel }
             val info = SourceInfo(
                 bodyLabel = cameraName.ifBlank { null },
                 cameraName = cameraName,
-                lensTitle = when {
-                    guess.lens != DcpLens.UNKNOWN -> guess.lens.label
-                    imported != null || embedded != null -> "镜头未识别"
-                    else -> "未识别镜头 · 使用${entry.title}校准"
-                },
+                lensTitle = if (guess.lens != DcpLens.UNKNOWN) guess.lens.label else "镜头未识别",
                 focal35 = guess.focal35,
-                sourceBody = guess.profileSourceBody || imported != null || embedded != null,
                 dcpName = prof.name,
                 width = p.width,
                 height = p.height,
@@ -435,6 +416,12 @@ class FilmViewModel @Inject constructor(
      *
      * 只作用于渲染定稿，不重建解码会话；默认矩形窗与 AnyCam 电脑端逐位一致。
      */
+    fun setUltraHdr(on: Boolean) {
+        if (_state.value.ultraHdr == on) return
+        prefs.edit().putBoolean(ULTRA_HDR, on).apply()
+        _state.value = _state.value.copy(ultraHdr = on)
+    }
+
     fun setOppoKernel(kernel: Int) {
         val v = if (kernel == OppoKernel.KERNEL_GAUSSIAN) OppoKernel.KERNEL_GAUSSIAN else OppoKernel.KERNEL_BOX
         if (_state.value.oppoKernel == v) return
@@ -594,6 +581,7 @@ class FilmViewModel @Inject constructor(
                         params = st.params,
                         sourceUri = uri.toString(),
                         longEdge = 4096,
+                        hdr = st.ultraHdr && FilmEngines.supportsUltraHdr(st.engine, st.params),
                     )
                     FilmExportService.start(context, req)
                 }
@@ -756,5 +744,6 @@ class FilmViewModel @Inject constructor(
         const val PREVIEW_EDGE_HD = 1440
         const val LENS_CORRECTION = "lens_correction"
         const val OPPO_KERNEL = "oppo_kernel"
+        const val ULTRA_HDR = "ultra_hdr"
     }
 }

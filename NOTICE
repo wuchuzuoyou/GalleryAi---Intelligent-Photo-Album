@@ -102,6 +102,11 @@ AnyCam（https://github.com/benbaobaoshigemi/AnyCam），上游自 2026-12-07 �
       app/src/main/java/com/galleryai/film/LeicaDcpBridge.kt
       app/src/main/java/com/galleryai/film/LeicaMColor.kt
       app/src/main/java/com/galleryai/film/FilmChromaDenoise.kt
+      app/src/main/java/com/galleryai/film/FilmSourceDcp.kt
+      app/src/main/java/com/galleryai/film/ArriEngine.kt（L-Log 编码，对应上游 engines/llog.py）
+      tools/llog/convert_luts.py
+  - 徕卡 L-Log LUT（assets/film/llog/*.bin）不随本仓库分发，由使用者自备 .cube 后用
+    tools/llog/convert_luts.py 生成。
   - 随包分发的调校数据（与上游 assets/ 下同名文件 md5 一致）：
       app/src/main/assets/film/oppo/oppo_master.bin
       app/src/main/assets/film/fotufilm/fotufilm.bin

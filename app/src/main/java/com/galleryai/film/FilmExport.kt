@@ -3,6 +3,7 @@ package com.galleryai.film
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -63,7 +64,7 @@ object FilmExport {
                 )
             }
             if (!HncsRaw.encodeJpeg444(gmBmp, 90, gmTmp.absolutePath)) return null
-            val icc = runCatching { context.assets.open("film/srgb.icc").use { it.readBytes() } }.getOrNull()
+            val icc = FilmIcc.of(bitmap)
             val merged = UltraHdrWriter.assemble(priTmp.readBytes(), gmTmp.readBytes(), icc)
             outTmp.writeBytes(merged)
             android.util.Log.i(
@@ -131,6 +132,11 @@ object FilmExport {
         if (!encoded || !tmp.isFile || tmp.length() == 0L) {
             tmp.delete()
             return null
+        }
+        // 广色域成片（Display P3）必须带 ICC，否则查看器按 sRGB 解释、颜色整体变淡
+        val space = bitmap.colorSpace
+        if (space != null && space != ColorSpace.get(ColorSpace.Named.SRGB)) {
+            FilmIcc.of(space)?.let { tmp.writeBytes(UltraHdrWriter.withIcc(tmp.readBytes(), it)) }
         }
         return try {
             val values = ContentValues().apply {

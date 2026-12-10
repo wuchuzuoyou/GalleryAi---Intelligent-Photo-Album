@@ -80,11 +80,31 @@ internal object OppoKernel {
             val ir = builtin[(r * 65535f).toInt().coerceIn(0, 65535)]
             val ig = builtin[(g * 65535f).toInt().coerceIn(0, 65535)]
             val ib = builtin[(b * 65535f).toInt().coerceIn(0, 65535)]
-            out[o] = ir.coerceAtMost(cap)
-            out[o + 1] = ig.coerceAtMost(cap)
-            out[o + 2] = ib.coerceAtMost(cap)
+            if (!luxBlend) {
+                out[o] = ir.coerceAtMost(cap)
+                out[o + 1] = ig.coerceAtMost(cap)
+                out[o + 2] = ib.coerceAtMost(cap)
+                continue
+            }
+            // proproc_rgb_p010_pixel_u16 的 luxIndex 色度混合（`_encode_main_t` 的 lux_blend 支路）
+            val mn = min(r, min(g, b))
+            val md = max(min(r, g), min(max(r, g), b))
+            val spread = (md - mn).coerceIn(0f, 1f) + 1e-9f
+            val gray = y601(r, g, b)
+            val g1 = builtin[(gray * 65535f).toInt().coerceIn(0, 65535)]
+            val scale = g1 / gray.pow(1f / 2.2f).coerceIn(1e-9f, 1f)
+            out[o] = luxMix(r, ir, spread, scale, cap)
+            out[o + 1] = luxMix(g, ig, spread, scale, cap)
+            out[o + 2] = luxMix(b, ib, spread, scale, cap)
         }
         return out
+    }
+
+    private fun luxMix(v: Float, ori: Float, spread: Float, scale: Float, cap: Float): Float {
+        val d = (1f - (0.01f - v).coerceIn(0f, 0.01f) * 90f).coerceIn(0f, 1f)
+        val w = spread.pow(d * d * d)
+        val gv = (v.pow(1f / 2.2f) * scale).coerceIn(0f, 1f)
+        return (ori * (1f - w) + gv * w).coerceAtMost(cap)
     }
 
     /** `builtin` 的反函数（code → 线性），供 AEC 统计用；与 np.interp 同式。 */
@@ -135,20 +155,91 @@ internal object OppoKernel {
 
     // ------------------------------------------------------------ LMT
 
-    /** 6 槽加权求和（fp16 原始位，布局 `[slot][c][b][g][r]`），返回 `3×n³` float。 */
-    fun composeLmt(slots: ShortArray, slotsCount: Int, n: Int, weights: FloatArray): FloatArray {
+    /** 6 槽加权求和（布局 `[slot][c][b][g][r]`），返回 `3×n³` float。 */
+    fun composeLmt(slots: FloatArray, slotsCount: Int, n: Int, weights: FloatArray): FloatArray {
         val vol = n * n * n
         val out = FloatArray(3 * vol)
         for (s in 0 until slotsCount) {
             val w = weights[s]
             if (w == 0f) continue
             val base = s * 3 * vol
-            for (i in 0 until 3 * vol) {
-                val v = java.lang.Float.float16ToFloat(slots[base + i])
-                out[i] += v * w
-            }
+            for (i in 0 until 3 * vol) out[i] += slots[base + i] * w
         }
         return out
+    }
+
+    /** `_blend_grid_3x3`：9 张 16³ 表在 [-100, 100]² 上双线性（axis1 = 行，axis2 = 列）。 */
+    fun blendGrid3x3(tables: ShortArray, axis1: Float, axis2: Float): FloatArray {
+        val vol = 3 * 16 * 16 * 16
+        fun pos(v: Float): Pair<Int, Float> {
+            val u = v.coerceIn(-100f, 100f) / 100f + 1f
+            val i0 = if (u < 1f) 0 else 1
+            return i0 to (u - i0)
+        }
+        val (r0, fr) = pos(axis1)
+        val (c0, fc) = pos(axis2)
+        val r1 = min(r0 + 1, 2)
+        val c1 = min(c0 + 1, 2)
+        val w00 = (1f - fr) * (1f - fc)
+        val w01 = (1f - fr) * fc
+        val w10 = fr * (1f - fc)
+        val w11 = fr * fc
+        val out = FloatArray(vol)
+        fun t(k: Int, i: Int) = java.lang.Float.float16ToFloat(tables[k * vol + i])
+        for (i in 0 until vol) {
+            out[i] = w00 * t(r0 * 3 + c0, i) + w01 * t(r0 * 3 + c1, i) +
+                w10 * t(r1 * 3 + c0, i) + w11 * t(r1 * 3 + c1, i)
+        }
+        return out
+    }
+
+    /**
+     * `_compose_basictone_lut`：LMT 6 槽加权，再把 64³ 格点依次过 SC（饱和 × 影调）与
+     * CWCM（冷暖 × 色调）两张 16³ 表。
+     */
+    fun composeBasicTone(
+        slots: FloatArray, weights: FloatArray, sc: ShortArray, cwcm: ShortArray,
+        tone: Float, saturation: Float, warmth: Float, tint: Float,
+    ): FloatArray {
+        val n = 64
+        val vol = n * n * n
+        val lmt = composeLmt(slots, 6, n, weights)
+        val useSc = abs(tone) >= 1e-4f || abs(saturation) >= 1e-4f
+        val useCw = abs(warmth) >= 1e-4f || abs(tint) >= 1e-4f
+        if (!useSc && !useCw) return lmt
+        val pts = FloatArray(vol * 3)
+        for (i in 0 until vol) {
+            pts[i * 3] = lmt[i]
+            pts[i * 3 + 1] = lmt[vol + i]
+            pts[i * 3 + 2] = lmt[2 * vol + i]
+        }
+        val tmp = FloatArray(vol * 3)
+        var cur = pts
+        if (useSc) {
+            trilinear(blendGrid3x3(sc, saturation, tone), 16, cur, vol, tmp)
+            cur = tmp.copyOf()
+        }
+        if (useCw) {
+            trilinear(blendGrid3x3(cwcm, warmth, tint), 16, cur, vol, tmp)
+            cur = tmp
+        }
+        val out = FloatArray(3 * vol)
+        for (i in 0 until vol) {
+            out[i] = cur[i * 3]
+            out[vol + i] = cur[i * 3 + 1]
+            out[2 * vol + i] = cur[i * 3 + 2]
+        }
+        return out
+    }
+
+    /** `np.percentile` 的默认线性插值。[sorted] 已升序。 */
+    fun percentile(sorted: FloatArray, q: Float): Float {
+        if (sorted.isEmpty()) return 0f
+        val pos = (sorted.size - 1) * q / 100f
+        val lo = floor(pos).toInt().coerceIn(0, sorted.size - 1)
+        val hi = (lo + 1).coerceAtMost(sorted.size - 1)
+        val f = pos - lo
+        return sorted[lo] * (1f - f) + sorted[hi] * f
     }
 
     /**
@@ -295,7 +386,10 @@ internal object OppoKernel {
         return Pair(interleave3(aR, aG, aB, n), interleave3(bR, bG, bB, n))
     }
 
-    /** `_apply_hdrt_region`：全分辨率上按 `a*hlg + b` 逐像素（系数来自小图，双线性放大）。 */
+    /**
+     * `_apply_hdrt_region`：全分辨率上按 `a*hlg + b` 逐像素（系数来自小图，双线性放大）。
+     * [hlgR]/[hlgG]/[hlgB] 只含这条 strip（`rows × fullW`），[top] 是它在整幅里的行号。
+     */
     fun applyHdrtRegion(
         hlgR: FloatArray, hlgG: FloatArray, hlgB: FloatArray,
         fullW: Int, fullH: Int, top: Int, rows: Int,
@@ -310,9 +404,9 @@ internal object OppoKernel {
                     val a = sampleBilinear(aSmall, smallW, smallH, c, gx, gy)
                     val b = sampleBilinear(bSmall, smallW, smallH, c, gx, gy)
                     val h = when (c) {
-                        0 -> hlgR[(top + y) * fullW + x]
-                        1 -> hlgG[(top + y) * fullW + x]
-                        else -> hlgB[(top + y) * fullW + x]
+                        0 -> hlgR[y * fullW + x]
+                        1 -> hlgG[y * fullW + x]
+                        else -> hlgB[y * fullW + x]
                     }
                     out[((y * fullW + x) * 3) + c] = (a * h + b).coerceIn(0f, 1f)
                 }

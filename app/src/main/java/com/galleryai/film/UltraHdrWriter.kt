@@ -141,6 +141,9 @@ object UltraHdrWriter {
         put(v.toByte())
     }
 
+    /** 给普通 JPEG 补一段 ICC（插在 Exif 之后）。 */
+    fun withIcc(jpeg: ByteArray, icc: ByteArray): ByteArray = insertSegments(jpeg, listOf(0xE2 to iccSegment(icc)))
+
     /** 在主图 SOI（及其后的 APP0）之后插入若干 APP 段。 */
     private fun insertSegments(jpeg: ByteArray, segments: List<Pair<Int, ByteArray>>): ByteArray {
         require(jpeg.size > 4 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte()) { "不是 JPEG" }

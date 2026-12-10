@@ -323,6 +323,7 @@ class FilmSession(
                     else -> LeicaM240Mode.STANDARD
                 },
                 params.contrast, params.saturation, params.monochrome, isCancelled, onProgress, params.wb, auto, awb,
+                enhance = params.enhance,
             )
         }
         FilmEngines.Body.M10R -> {
@@ -340,30 +341,34 @@ class FilmSession(
             val lookM9 = FilmAssets.loadM9(context)
             val awb = FilmAssets.loadM9Wb(context)
             val auto = if (params.wb == "auto") m9AutoWhite(lookM9, awb, params.ev, isCancelled) else null
-            val softShoulder = sceneExposureGain(params.ev)
-            renderParallelWithFactory(params.ev, isCancelled, onProgress) {
+            // enhance：off 不带肩部；soft / range 带肩部，range 在 Ultra HDR 导出时另出肩部以上的高光
+            val softShoulder = if (params.enhance == "off") null else sceneExposureGain(params.ev)
+            val hdrSink = if (params.enhance == "range") gainSink else null
+            renderBands(params.ev, isCancelled, onProgress, gainSink = hdrSink) {
                 val frame = lookM9.frame(
                     activeProfile, camMul, params.wb, params.contrast, params.saturation, awb, auto, params.monochrome,
                     softShoulderGain = softShoulder,
                 )
-                frame::render
+                val fn: (FloatArray, Int, Float, FloatArray?) -> Unit = { buf, count, gain, hdr ->
+                    frame.render(buf, count, gain, hdr)
+                }
+                fn
             }
         }
         FilmEngines.Body.OPPO -> {
             val camera = checkNotNull(cam) { "会话未 prepare()" }
-            // 大师模式整幅 float 管线内存开销大，长边压到 2048（约 3MP）
-            val (src, w2, h2) = downscale(camera, width, height, OppoEngine.MAX_EDGE)
             OppoEngine.render(
                 context = context,
-                cam = src,
-                width = w2,
-                height = h2,
+                cam = camera,
+                width = width,
+                height = height,
                 source = activeProfile,
                 camMul = camMul,
                 baselineEv = baselineExposure,
                 profileOffset = activeProfile.baselineExposureOffset,
                 ev = params.ev,
                 lookAsset = look.asset,
+                controls = params.oppoControls(),
                 isCancelled = isCancelled,
                 onProgress = onProgress,
                 gainSink = gainSink,
@@ -385,13 +390,32 @@ class FilmSession(
                 renderFn
             }
         }
+        FilmEngines.Body.LLOG -> {
+            val display = FilmAssets.loadLLog(context, look.asset)
+            // 曝光与 ARRI 同一口径（scene_exposure：源 18% 灰 → L-Log 0.18）
+            val gain = ArriEngine.exposure(
+                baselineExposure + activeProfile.baselineExposureOffset, params.ev, linearHeadroom,
+            )
+            renderParallelWithFactory(params.ev, isCancelled, onProgress) {
+                val engine = ArriEngine.create(
+                    activeProfile, camMul, null, display, gain, encoding = ArriEngine.LogEncoding.LLOG,
+                )
+                val renderFn: (FloatArray, Int, Float) -> Unit = { chunk, count, _ -> engine.render(chunk, count, chunk) }
+                renderFn
+            }
+        }
         FilmEngines.Body.X2D -> {
             val x2dLook = FilmAssets.loadX2d(context)
             val x2dAdobe = FilmAssets.loadX2dAdobe(context)
-            val engine = X2dEngine.create(x2dLook, x2dAdobe, activeProfile, camMul, params.wb, look.asset)
-            val workerLocal = ThreadLocal.withInitial { engine.newWorker() }
-            renderParallel(params.ev, isCancelled, onProgress) { chunk, count, gain ->
-                workerLocal.get()!!.render(chunk, count, gain, chunk)
+            val engine = X2dEngine.create(
+                x2dLook, x2dAdobe, activeProfile, camMul, params.wb, look.asset, params.wbTemp, params.wbTint,
+            )
+            renderBands(params.ev, isCancelled, onProgress, p3 = true, gainSink = gainSink) {
+                val worker = engine.newWorker()
+                val fn: (FloatArray, Int, Float, FloatArray?) -> Unit = { chunk, count, gain, hdr ->
+                    worker.render(chunk, count, gain, chunk, hdr)
+                }
+                fn
             }
         }
         FilmEngines.Body.FOTUFILM -> {
@@ -473,6 +497,7 @@ class FilmSession(
         wb: String = "camera",
         auto: LeicaM240WhiteBalance.Balance? = null,
         awb: LeicaM240WhiteBalance? = null,
+        enhance: String = "off",
     ): Bitmap {
         if (isCancelled()) throw CancellationException("胶片渲染已取消")
         val asShot = LeicaDcpBridge.cameraWhite(activeProfile, camMul)
@@ -481,13 +506,13 @@ class FilmSession(
         val bridgeWhite = if (auto != null || awb != null) asShot else {
             LeicaColorTemperature.manualWhite(wb, LeicaColorTemperature.duvOf(asShot)) ?: asShot
         }
-        val kernel = LeicaM240Kernel(
-            look, mode, contrast, saturation, monochrome,
-            softShoulderGain = sceneExposureGain(ev - BE_M240),
-        )
-        return renderParallelWithFactory(ev - BE_M240, isCancelled, onProgress) {
+        val shoulder = if (enhance == "soft") sceneExposureGain(ev - BE_M240) else null
+        val gamut = enhance == "gamut"
+        return renderBands(ev - BE_M240, isCancelled, onProgress, p3 = gamut && !monochrome) {
+            // 内核带逐像素暂存，一个线程一个
+            val kernel = LeicaM240Kernel(look, mode, contrast, saturation, monochrome, shoulder, gamut)
             val workerBridge = LeicaDcpBridge.create(activeProfile, look.adobe, bridgeWhite, targetScale = scale)
-            val renderFn: (FloatArray, Int, Float) -> Unit = { chunk, count, gain ->
+            val renderFn: (FloatArray, Int, Float, FloatArray?) -> Unit = { chunk, count, gain, _ ->
                 workerBridge.toTyp240Camera12(chunk, count, gain)
                 kernel.render(chunk, count, chunk)
             }
@@ -495,26 +520,40 @@ class FilmSession(
         }
     }
 
-    private fun renderParallel(
-        ev: Float,
-        isCancelled: () -> Boolean,
-        onProgress: ((Float) -> Unit)?,
-        render: (FloatArray, Int, Float) -> Unit,
-    ): Bitmap = renderParallelWithFactory(ev, isCancelled, onProgress) { render }
-
     private fun renderParallelWithFactory(
         ev: Float,
         isCancelled: () -> Boolean,
         onProgress: ((Float) -> Unit)?,
         createRenderer: () -> ((FloatArray, Int, Float) -> Unit),
+    ): Bitmap = renderBands(ev, isCancelled, onProgress) {
+        val r = createRenderer()
+        val fn: (FloatArray, Int, Float, FloatArray?) -> Unit = { buf, count, gain, _ -> r(buf, count, gain) }
+        fn
+    }
+
+    /**
+     * 按行带并行渲染整幅。
+     *
+     * @param p3 渲染器输出的是 Display P3（sRGB 传递函数）编码，位图按 P3 标注
+     * @param gainSink 非 null 时渲染器还要把每个像素的 HDR 线性值（与输出同一色域，SDR 白 = 1）
+     *   写进第 4 个参数；这里按 2×2 线性平均算 Ultra HDR 增益图（log(ratio)/ln5，半分辨率）
+     */
+    private fun renderBands(
+        ev: Float,
+        isCancelled: () -> Boolean,
+        onProgress: ((Float) -> Unit)?,
+        p3: Boolean = false,
+        gainSink: ((ByteArray, Int, Int) -> Unit)? = null,
+        createRenderer: () -> ((FloatArray, Int, Float, FloatArray?) -> Unit),
     ): Bitmap {
         val camera = checkNotNull(cam) { "会话未 prepare()" }
         val gain = sceneExposureGain(ev)
-        val size = width * height
-        val pixels = IntArray(size)
+        val pixels = IntArray(width * height)
         val workers = minOf(maxOf(Runtime.getRuntime().availableProcessors() - 1, 2), 6)
-        val band = CHUNK
-        val rounds = (size + band - 1) / band
+        val bandRows = maxOf(2, (CHUNK / maxOf(width, 1)) and 1.inv())
+        val rounds = (height + bandRows - 1) / bandRows
+        val gmW = width / 2
+        val gmRows = arrayOfNulls<ByteArray>(if (gainSink != null) rounds else 0)
         val next = java.util.concurrent.atomic.AtomicInteger(0)
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
@@ -522,24 +561,21 @@ class FilmSession(
             val futures = (0 until workers).map {
                 pool.submit {
                     val render = createRenderer()
-                    val buf = FloatArray(band * 3)
+                    val buf = FloatArray(bandRows * width * 3)
+                    val hdr = if (gainSink != null) FloatArray(bandRows * width * 3) else null
                     while (true) {
                         if (isCancelled()) throw CancellationException("胶片渲染已取消")
                         val round = next.getAndIncrement()
                         if (round >= rounds) break
-                        val start = round * band
-                        val count = minOf(band, size - start)
+                        val top = round * bandRows
+                        val rows = minOf(bandRows, height - top)
+                        val start = top * width
+                        val count = rows * width
                         val offset = start * 3
-                        for (i in 0 until count) {
-                            val o = offset + i * 3
-                            buf[i * 3] = (camera[o].toInt() and 0xffff) / 65535f
-                            buf[i * 3 + 1] = (camera[o + 1].toInt() and 0xffff) / 65535f
-                            buf[i * 3 + 2] = (camera[o + 2].toInt() and 0xffff) / 65535f
-                        }
-                        render(buf, count, gain)
-                        for (i in 0 until count) {
-                            pixels[start + i] = toArgb(buf, i * 3)
-                        }
+                        for (i in 0 until count * 3) buf[i] = (camera[offset + i].toInt() and 0xffff) / 65535f
+                        render(buf, count, gain, hdr)
+                        for (i in 0 until count) pixels[start + i] = toArgb(buf, i * 3)
+                        if (hdr != null) gmRows[round] = gainBand(buf, hdr, rows, width, gmW)
                         onProgress?.invoke(done.incrementAndGet().toFloat() / rounds)
                     }
                 }
@@ -558,7 +594,38 @@ class FilmSession(
         if (chromaDenoiseRadius > 0) {
             FilmChromaDenoise.apply(pixels, width, height, chromaDenoiseRadius, isCancelled, chromaKernel)
         }
-        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        if (gainSink != null) {
+            val out = java.io.ByteArrayOutputStream()
+            for (r in gmRows) if (r != null) out.write(r)
+            gainSink(out.toByteArray(), gmW, height / 2)
+        }
+        val space = android.graphics.ColorSpace.get(
+            if (p3) android.graphics.ColorSpace.Named.DISPLAY_P3 else android.graphics.ColorSpace.Named.SRGB,
+        )
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888, false, space)
+            .apply { setPixels(pixels, 0, width, 0, 0, width, height) }
+    }
+
+    /** 一条行带的增益图：SDR（编码值）与 HDR（线性）各自 2×2 线性平均后取 log(ratio)/ln5。 */
+    private fun gainBand(sdr: FloatArray, hdr: FloatArray, rows: Int, w: Int, gmW: Int): ByteArray {
+        val out = ByteArray((rows / 2) * gmW * 3)
+        for (hy in 0 until rows / 2) {
+            for (hx in 0 until gmW) {
+                for (c in 0..2) {
+                    var hs = 0f
+                    var ss = 0f
+                    for (dy in 0..1) for (dx in 0..1) {
+                        val o = ((hy * 2 + dy) * w + hx * 2 + dx) * 3 + c
+                        hs += hdr[o].coerceAtLeast(0f)
+                        ss += OppoKernel.srgbEotfHdrt(sdr[o].coerceIn(0f, 1f))
+                    }
+                    val ratio = (hs * 0.25f) / (ss * 0.25f).coerceAtLeast(1e-6f)
+                    val v = (kotlin.math.ln(ratio.coerceAtLeast(1e-6f)) / GAIN_MAP_FACTOR).coerceIn(0f, 1f)
+                    out[(hy * gmW + hx) * 3 + c] = (v * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                }
+            }
+        }
+        return out
     }
 
     private fun renderLeica(
@@ -690,27 +757,6 @@ class FilmSession(
 
     private fun toArgb(rgb: FloatArray, offset: Int): Int = Companion.toArgb(rgb, offset)
 
-    /** 最近邻降采样到长边上限（大师模式专用，避免整幅 float 缓冲过大）。 */
-    private fun downscale(src: ShortArray, w: Int, h: Int, maxEdge: Int): Triple<ShortArray, Int, Int> {
-        val scale = maxEdge.toFloat() / maxOf(w, h)
-        if (scale >= 1f) return Triple(src, w, h)
-        val nw = (w * scale).roundToInt().coerceAtLeast(1)
-        val nh = (h * scale).roundToInt().coerceAtLeast(1)
-        val out = ShortArray(nw * nh * 3)
-        for (y in 0 until nh) {
-            val sy = (y + 0.5f) * h / nh
-            for (x in 0 until nw) {
-                val sx = (x + 0.5f) * w / nw
-                val si = (sy.toInt() * w + sx.toInt()) * 3
-                val di = (y * nw + x) * 3
-                out[di] = src[si]
-                out[di + 1] = src[si + 1]
-                out[di + 2] = src[si + 2]
-            }
-        }
-        return Triple(out, nw, nh)
-    }
-
     fun close() {
         cam = null
         m9Samples = null
@@ -734,6 +780,8 @@ class FilmSession(
 
         /** 统一场景参考中灰基准：`0.18 / ACR3_GREY_IN`（`anycam/core/raw.py: scene_exposure`）。 */
         private const val SCENE_EXPOSURE_SCALE = 0.18f / 0.0941414f
+        /** Ultra HDR 增益图编码的 ln(5)（与 [OppoKernel] 同一口径）。 */
+        private const val GAIN_MAP_FACTOR = 1.6094379f
         private const val BE_M240 = 0.80f
         private const val BE_M10R = 0.75f
 

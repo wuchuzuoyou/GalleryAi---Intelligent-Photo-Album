@@ -40,7 +40,26 @@ data class FilmEngineParams(
     val monochrome: Boolean = false,
     val wb: String = "camera",
     val fotu: FotuOptions = FotuOptions(),
+    /** 徕卡增强（AnyCam `--enhance`）：M240 off/soft/gamut，M9 off/soft/range；默认关闭。 */
+    val enhance: String = "off",
+    /** OPPO 大师：-1 = TriggerBIN 自动，0..5 = 固定 LMT 槽。 */
+    val oppoLmt: Int = -1,
+    /** OPPO 大师 BasicTone：影调 / 饱和 / 冷暖 / 色调，-100..100。 */
+    val oppoTone: Float = 0f,
+    val oppoSaturation: Float = 0f,
+    val oppoWarmth: Float = 0f,
+    val oppoTint: Float = 0f,
+    /** OPPO 大师：场景照度 luxIndex（选 CCM 触发区，超过阈值走色度混合）。 */
+    val oppoLux: Float = 200f,
+    /** X2D 白平衡微调：色温 ±800 K、色调 ±50（AnyCam `--wb-temp/--wb-tint`）。 */
+    val wbTemp: Float = 0f,
+    val wbTint: Float = 0f,
 ) {
+    fun oppoControls() = OppoEngine.Controls(
+        lmt = oppoLmt, tone = oppoTone, saturation = oppoSaturation,
+        warmth = oppoWarmth, tint = oppoTint, lux = oppoLux,
+    )
+
     fun toEngine(): FilmEngine.Params = FilmEngine.Params(
         useHsm = true,
         dr = dr,
@@ -57,7 +76,9 @@ data class FilmEngineParams(
     /** `k=v;k=v` 序列化（Intent 传参 / 照片元数据共用）。不含 lookId 以外的 UI 状态。 */
     fun encode(): String {
         val base = "dr=$dr;hl=$highlight;sh=$shadow;c=$color;cce=$colorChrome;fxb=$colorChromeBlue;ev=$ev" +
-            ";wbr=$wbR;wbb=$wbB;contrast=$contrast;saturation=$saturation;mono=$monochrome;wb=$wb"
+            ";wbr=$wbR;wbb=$wbB;contrast=$contrast;saturation=$saturation;mono=$monochrome;wb=$wb" +
+            ";enh=$enhance;o_lmt=$oppoLmt;o_tone=$oppoTone;o_sat=$oppoSaturation;o_warm=$oppoWarmth" +
+            ";o_tint=$oppoTint;o_lux=$oppoLux;wbt=$wbTemp;wbn=$wbTint"
         if (engineId != "fotufilm" && fotu.isDefaultForFilm()) return base
         val f = fotu
         return base +
@@ -74,9 +95,13 @@ data class FilmEngineParams(
     val isDefault: Boolean
         get() = dr == 100 && highlight == 0f && shadow == 0f && color == 0 &&
             wbR == 0 && wbB == 0 && colorChrome == 0 && colorChromeBlue == 0 && ev == 0f &&
-            contrast == 0 && saturation == 0 && !monochrome && wb == "camera" && fotu.isDefaultForFilm()
+            contrast == 0 && saturation == 0 && !monochrome && wb == "camera" && fotu.isDefaultForFilm() &&
+            enhance == "off" && oppoLmt == -1 && oppoTone == 0f && oppoSaturation == 0f && oppoWarmth == 0f &&
+            oppoTint == 0f && oppoLux == 200f && wbTemp == 0f && wbTint == 0f
 
     companion object {
+        val ENHANCES = setOf("off", "soft", "gamut", "range")
+
         /** 解析 [encode] 产物；未知键忽略、坏值回落默认。 */
         fun decode(text: String, lookId: String = "provia", fast: Boolean = true,
                    engineId: String = "fuji_x100vi"): FilmEngineParams {
@@ -101,6 +126,15 @@ data class FilmEngineParams(
                     "saturation" -> p.copy(saturation = v.toIntOrNull()?.coerceIn(-2, 2) ?: p.saturation)
                     "mono" -> p.copy(monochrome = v.toBooleanStrictOrNull() ?: p.monochrome)
                     "wb" -> p.copy(wb = v.ifBlank { p.wb })
+                    "enh" -> p.copy(enhance = v.takeIf { it in ENHANCES } ?: p.enhance)
+                    "o_lmt" -> p.copy(oppoLmt = v.toIntOrNull()?.coerceIn(-1, 5) ?: p.oppoLmt)
+                    "o_tone" -> p.copy(oppoTone = v.toFloatOrNull()?.coerceIn(-100f, 100f) ?: p.oppoTone)
+                    "o_sat" -> p.copy(oppoSaturation = v.toFloatOrNull()?.coerceIn(-100f, 100f) ?: p.oppoSaturation)
+                    "o_warm" -> p.copy(oppoWarmth = v.toFloatOrNull()?.coerceIn(-100f, 100f) ?: p.oppoWarmth)
+                    "o_tint" -> p.copy(oppoTint = v.toFloatOrNull()?.coerceIn(-100f, 100f) ?: p.oppoTint)
+                    "o_lux" -> p.copy(oppoLux = v.toFloatOrNull()?.coerceIn(0f, 1000f) ?: p.oppoLux)
+                    "wbt" -> p.copy(wbTemp = v.toFloatOrNull()?.coerceIn(-800f, 800f) ?: p.wbTemp)
+                    "wbn" -> p.copy(wbTint = v.toFloatOrNull()?.coerceIn(-50f, 50f) ?: p.wbTint)
                     "f_med" -> p.copy(fotu = p.fotu.copy(medium = v.ifBlank { p.fotu.medium }))
                     "f_ps" -> p.copy(fotu = p.fotu.copy(printStock = v))
                     "f_sty" -> p.copy(fotu = p.fotu.copy(style = v.toIntOrNull() ?: p.fotu.style))

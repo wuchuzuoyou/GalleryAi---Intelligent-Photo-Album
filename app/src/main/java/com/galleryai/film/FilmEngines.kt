@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.Color
  *    不需要改页面。
  */
 object FilmEngines {
-    enum class Body { X100VI, TYP240, M10R, M9, X2D, FOTUFILM, ARRI, OPPO }
+    enum class Body { X100VI, TYP240, M10R, M9, X2D, FOTUFILM, ARRI, LLOG, OPPO }
 
     interface Choice {
         val id: String
@@ -93,6 +93,26 @@ object FilmEngines {
         FilmLook("monochrome_r", "MONO+R", LookGroup.MONO, "黑白 + 红滤镜"),
         FilmLook("monochrome_g", "MONO+G", LookGroup.MONO, "黑白 + 绿滤镜"),
         FilmLook("sepia", "SEPIA", LookGroup.SPECIAL, "棕调复古"),
+    )
+
+    /** 徕卡 Looks 的 L-Log 版；asset 即 assets/film/llog/<asset>.bin。 */
+    private val LLOG_LOOKS: List<FilmLook> = listOf(
+        FilmLook("pure", "PURE", LookGroup.STANDARD, "官方 L-Log 显示变换"),
+        FilmLook("cine", "CINE", LookGroup.STANDARD, "官方电影风格"),
+        FilmLook("classic", "CLASSIC", LookGroup.NEGATIVE),
+        FilmLook("contemporary", "CONTEMPORARY", LookGroup.NEGATIVE),
+        FilmLook("eternal", "ETERNAL", LookGroup.NEGATIVE),
+        FilmLook("brass", "BRASS", LookGroup.NEGATIVE),
+        FilmLook("teal", "TEAL", LookGroup.NEGATIVE),
+        FilmLook("bleach", "BLEACH", LookGroup.SPECIAL),
+        FilmLook("blue", "BLUE", LookGroup.SPECIAL),
+        FilmLook("formulaone", "FORMULA ONE", LookGroup.SPECIAL),
+        FilmLook("stevemccurry", "STEVE MCCURRY", LookGroup.SPECIAL),
+        FilmLook("gregwilliams", "GREG WILLIAMS", LookGroup.SPECIAL),
+        FilmLook("chrome", "CHROME", LookGroup.NEGATIVE),
+        FilmLook("silver", "SILVER", LookGroup.MONO),
+        FilmLook("selenium", "SELENIUM", LookGroup.MONO),
+        FilmLook("sepia", "SEPIA", LookGroup.MONO),
     )
 
     /** 87 套 ARRI Look Library（assets/film/arri/look_<code>.bin，log→log 3D LUT）。 */
@@ -233,11 +253,21 @@ object FilmEngines {
     )
 
     /**
-     * OPPO Find X9 Ultra 大师模式（vc263 占位版）。
+     * 徕卡 L-Log（AnyCam `llog.py`）：BT.2020 / L-Log → 65³ L-Log→Rec.709 LUT。
+     * 资产 assets/film/llog/<look>.bin 由 tools/llog/convert_luts.py 生成，不随仓库分发。
+     */
+    val LLOG = FilmEngine(
+        id = "leica_llog", brand = "Leica", model = "L-Log",
+        tagline = "L-Log + Leica Looks · 16 套", badgeLine = "L-LOG",
+        accent = Color(0xFFB0302A), looks = LLOG_LOOKS,
+        supportsDr200 = false, supportsColorChrome = false, body = Body.LLOG,
+    )
+
+    /**
+     * OPPO Find X9 Ultra 大师模式（[OppoEngine]）。
      *
      * 三套风格只对应 look 资产里的 LMT 槽位（x9u / x8u / x7u），管线本身是同一套：
      * CCM 二维触发插值 → ProProc builtin gamma → BasicTone（LMT + SC + CWCM）→ HDR 变换。
-     * 渲染尚未接入，选到它会在页面上给出明确提示（见 [OppoEngine.notWiredMessage]）。
      */
     private val OPPO_LOOKS = listOf(
         FilmLook("x9u", "大师 · X9U", LookGroup.STANDARD, "X9 Ultra 原生大师模式：肤色与高光的默认基准"),
@@ -301,7 +331,14 @@ object FilmEngines {
     )
 
     val ALL: List<FilmEngine> =
-        listOf(FUJI_X100VI, HASSELBLAD_X2D, FOTUFILM, ARRI, OPPO_X9U, LEICA_M240, LEICA_M10R, LEICA_M9)
+        listOf(FUJI_X100VI, HASSELBLAD_X2D, FOTUFILM, ARRI, LLOG, OPPO_X9U, LEICA_M240, LEICA_M10R, LEICA_M9)
+
+    /** 能出 Ultra HDR 增益图的组合：OPPO 大师、X2D HNCS、M9 高光延展。 */
+    fun supportsUltraHdr(engine: FilmEngine, params: FilmEngineParams): Boolean = when (engine.body) {
+        Body.OPPO, Body.X2D -> true
+        Body.M9 -> params.enhance == "range"
+        else -> false
+    }
 
     fun find(id: String?): FilmEngine? = ALL.firstOrNull { it.id == id }
 

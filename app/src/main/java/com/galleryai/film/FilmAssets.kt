@@ -121,6 +121,23 @@ object FilmAssets {
         return lut
     }
 
+    private val llogLuts = object : LruCache<String, ArriLut>(2) {
+        override fun sizeOf(key: String, value: ArriLut): Int = 1
+    }
+
+    /** 徕卡 L-Log→Rec.709 LUT：assets/film/llog/<look>.bin（ArriLut 格式）。 */
+    @Synchronized
+    internal fun loadLLog(context: Context, look: String): ArriLut {
+        llogLuts.get(look)?.let { return it }
+        val lut = try {
+            context.assets.open("film/llog/$look.bin").use { ArriLut.decode(it.readBytes()) }
+        } catch (_: java.io.FileNotFoundException) {
+            throw IllegalStateException("缺少 L-Log 资产 film/llog/$look.bin；用 tools/llog/convert_luts.py 生成")
+        }
+        llogLuts.put(look, lut)
+        return lut
+    }
+
     private val cache = object : LruCache<String, X100Look>(CACHE) {
         override fun sizeOf(key: String, value: X100Look): Int = 1
     }

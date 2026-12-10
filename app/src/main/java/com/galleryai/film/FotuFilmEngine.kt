@@ -420,7 +420,11 @@ internal class FotuFilmEngine private constructor(
         ): FotuFilmEngine {
             val prepared = FotuPreparedFilm.create(data, options)
             val lattice = getOrBuildLattice(data, prepared, cacheDir, latticeN)
-            val calib = DcpCalibration.build(source, camMul, 1f, DcpCalibration.FmPolicy.BLEND_BY_CCT)
+            // `film.py`：src.white_of_neutral（dcp.py 的 Robertson 解）定场景白点，FM/HSM 都在它的 CCT 上插值
+            val sceneCct = LeicaColorTemperature.nearestKelvin(LeicaDcpBridge.cameraWhite(source, camMul))
+            val calib = DcpCalibration.build(
+                source, camMul, 1f, DcpCalibration.FmPolicy.BLEND_BY_CCT, cctOverride = sceneCct,
+            )
             return FotuFilmEngine(prepared, latticeN, lattice, calib, kScene, ppClip)
         }
 

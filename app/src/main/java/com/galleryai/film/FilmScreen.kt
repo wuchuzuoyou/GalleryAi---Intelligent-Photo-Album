@@ -151,7 +151,11 @@ fun FilmScreen(
                 state.params.ev != 0f || state.params.highlight != 0f || state.params.shadow != 0f ||
                     state.params.contrast != 0 || state.params.saturation != 0 || state.params.color != 0 ||
                     state.params.monochrome || state.params.dr != 100 ||
-                    state.params.colorChrome != 0 || state.params.colorChromeBlue != 0
+                    state.params.colorChrome != 0 || state.params.colorChromeBlue != 0 ||
+                    state.params.enhance != "off" || state.params.oppoLmt != -1 ||
+                    state.params.oppoTone != 0f || state.params.oppoSaturation != 0f ||
+                    state.params.oppoWarmth != 0f || state.params.oppoTint != 0f ||
+                    state.params.oppoLux != 200f || state.params.wbTemp != 0f || state.params.wbTint != 0f
             }
             if (dirty) {
                 {
@@ -247,6 +251,39 @@ fun FilmScreen(
                         onValueChange = { vm.updateParams(state.params.copy(contrast = it.roundToInt())) },
                     )
                 }
+                if (body == FilmEngines.Body.TYP240 || body == FilmEngines.Body.M9) {
+                    val modes = if (body == FilmEngines.Body.TYP240) {
+                        listOf("off" to "关", "soft" to "柔和高光", "gamut" to "广色域")
+                    } else {
+                        listOf("off" to "关", "soft" to "柔和高光", "range" to "高光延展")
+                    }
+                    SegmentedRow(
+                        label = "增强",
+                        options = modes.map { it.second },
+                        selectedIndex = modes.indexOfFirst { it.first == state.params.enhance }.coerceAtLeast(0),
+                        onSelect = { vm.updateParams(state.params.copy(enhance = modes[it].first)) },
+                        summary = if (body == FilmEngines.Body.TYP240) {
+                            "柔和高光=高光肩部与饱和度软限；广色域=饱和色在 Display P3 内保留"
+                        } else {
+                            "柔和高光=高光肩部；高光延展=导出 Ultra HDR 时保留肩部以上的高光"
+                        },
+                    )
+                }
+                if (body == FilmEngines.Body.OPPO) {
+                    OppoSlider("影调", state.params.oppoTone) { vm.updateParams(state.params.copy(oppoTone = it)) }
+                    SegmentedRow(
+                        label = "LMT",
+                        options = listOf("自动", "1", "2", "3", "4", "5", "6"),
+                        selectedIndex = state.params.oppoLmt + 1,
+                        onSelect = { vm.updateParams(state.params.copy(oppoLmt = it - 1)) },
+                        summary = "自动=按画面亮度与明暗比选槽（TriggerBIN）；1–6=固定一个槽",
+                    )
+                    FilmSlider(
+                        title = "场景照度", value = state.params.oppoLux, valueRange = 0f..600f,
+                        valueText = state.params.oppoLux.roundToInt().toString(), resetValue = 200f,
+                        onValueChange = { vm.updateParams(state.params.copy(oppoLux = snap(it, 10f))) },
+                    )
+                }
             }
             FilmPanel.COLOR -> {
                 if (fuji) {
@@ -280,7 +317,11 @@ fun FilmScreen(
                             onValueChange = { vm.updateParams(state.params.copy(saturation = it.roundToInt())) },
                         )
                     }
-                    if (body == FilmEngines.Body.M10R || body == FilmEngines.Body.M9 || body == FilmEngines.Body.TYP240) {
+                    if (body == FilmEngines.Body.OPPO) {
+                        OppoSlider("饱和", state.params.oppoSaturation) { vm.updateParams(state.params.copy(oppoSaturation = it)) }
+                        OppoSlider("冷暖", state.params.oppoWarmth) { vm.updateParams(state.params.copy(oppoWarmth = it)) }
+                        OppoSlider("色调", state.params.oppoTint) { vm.updateParams(state.params.copy(oppoTint = it)) }
+                    } else if (body == FilmEngines.Body.M10R || body == FilmEngines.Body.M9 || body == FilmEngines.Body.TYP240) {
                         AppleSwitchRow(
                             title = "黑白", checked = state.params.monochrome,
                             onCheckedChange = { vm.updateParams(state.params.copy(monochrome = it)) },
@@ -296,10 +337,22 @@ fun FilmScreen(
                 }
             }
             FilmPanel.CAMERA -> {
-                if (!fuji && body != FilmEngines.Body.ARRI && body != FilmEngines.Body.OPPO) {
+                if (!fuji && body != FilmEngines.Body.ARRI && body != FilmEngines.Body.LLOG && body != FilmEngines.Body.OPPO) {
                     LeicaWhiteBalancePanel(body, state.params.wb) {
                         vm.updateParams(state.params.copy(wb = it))
                     }
+                }
+                if (body == FilmEngines.Body.X2D) {
+                    FilmSlider(
+                        title = "色温微调", value = state.params.wbTemp, valueRange = -800f..800f,
+                        valueText = fmtSigned(state.params.wbTemp.roundToInt().toFloat()) + " K", resetValue = 0f,
+                        onValueChange = { vm.updateParams(state.params.copy(wbTemp = snap(it, 50f))) },
+                    )
+                    FilmSlider(
+                        title = "色调微调", value = state.params.wbTint, valueRange = -50f..50f,
+                        valueText = fmtSigned(state.params.wbTint.roundToInt().toFloat()), resetValue = 0f,
+                        onValueChange = { vm.updateParams(state.params.copy(wbTint = snap(it, 1f))) },
+                    )
                 }
                 DcpRow(
                     label = "配置文件",
@@ -379,6 +432,12 @@ fun FilmScreen(
                     },
                     summary = "高斯=二项式级联，过渡更柔；矩形窗与电脑端一致",
                 )
+                if (FilmEngines.supportsUltraHdr(state.engine, state.params)) AppleSwitchRow(
+                    title = "导出 Ultra HDR",
+                    subtitle = "主图 + 增益图，支持的屏幕上高光更亮",
+                    checked = state.ultraHdr,
+                    onCheckedChange = { vm.setUltraHdr(it) },
+                )
                 if (fuji) AppleSwitchRow(
                     title = "快速显影",
                     checked = state.params.fast,
@@ -409,6 +468,15 @@ fun FilmScreen(
             onDismiss = { showStyleGrid = false },
         )
     }
+}
+
+@Composable
+private fun OppoSlider(title: String, value: Float, onChange: (Float) -> Unit) {
+    FilmSlider(
+        title = title, value = value, valueRange = -100f..100f,
+        valueText = fmtSigned(value.roundToInt().toFloat()), resetValue = 0f,
+        onValueChange = { onChange(snap(it, 5f)) },
+    )
 }
 
 /** 「全部风格」入口：白底圆角胶囊 + 向下箭头，与风格提示行文字平齐。 */
@@ -564,7 +632,6 @@ private fun PreviewArea(
                 src?.let {
                     append(" · ").append(it.lensTitle)
                     it.focal35?.let { focal -> append(" ").append(focal.roundToInt()).append("mm") }
-                    if (!it.sourceBody && !state.dcpImported) append(" · 借用 14U 校准")
                 }
             },
             description = src?.let { "${previewRes ?: "${it.width}×${it.height}"} · ${it.cct.roundToInt()}K · ${it.dcpName}" },
